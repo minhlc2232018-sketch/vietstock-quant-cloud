@@ -270,13 +270,47 @@ export function generateCalibratedOhlcv(inst, bars = 240) {
   return rows;
 }
 
+// Bounded in-memory LRU cache to keep phone & PC RAM ultra-light
+const _MEM_CACHE = new Map();
+const MAX_MEM_CACHE = 16;
+const CACHE_TTL_MS = 3 * 60 * 1000;
+
+export function pruneMemoryCache() {
+  const now = Date.now();
+  let removed = 0;
+  for (const [k, v] of _MEM_CACHE.entries()) {
+    if (now - v.ts > CACHE_TTL_MS) {
+      _MEM_CACHE.delete(k);
+      removed++;
+    }
+  }
+  while (_MEM_CACHE.size > MAX_MEM_CACHE) {
+    const oldestKey = _MEM_CACHE.keys().next().value;
+    _MEM_CACHE.delete(oldestKey);
+    removed++;
+  }
+  return removed;
+}
+
+export function clearMemoryCache() {
+  const count = _MEM_CACHE.size;
+  _MEM_CACHE.clear();
+  return count;
+}
+
 export async function fetchOhlcvWeb(symbol, bars = 240, cloudDataCache = null) {
+  pruneMemoryCache();
   const inst = inferInstrument(symbol);
+  const cacheKey = `${inst.symbol}_${bars}`;
+  const cached = _MEM_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+    return { rows: cached.rows, source: cached.source };
+  }
 
   // 1. Try direct browser CORS fetch for Binance Crypto
   if (inst.asset_class === "CRYPTO") {
     try {
-      const url = `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(inst.symbol)}&interval=1d&limit=${Math.min(bars, 500)}`;
+      const url = `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(inst.symbol)}&interval=1d&limit=${Math.min(bars, 360)}`;
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 3500);
       const resp = await fetch(url, { signal: ctrl.signal });
@@ -292,7 +326,10 @@ export async function fetchOhlcvWeb(symbol, bars = 240, cloudDataCache = null) {
             close: Number(r[4]),
             volume: Number(r[5]),
           }));
-          return { rows: rows.slice(-bars), source: "binance_live_browser" };
+          const out = { rows: rows.slice(-bars), source: "binance_live_browser" };
+          _MEM_CACHE.set(cacheKey, { ...out, ts: Date.now() });
+          pruneMemoryCache();
+          return out;
         }
       }
     } catch (_) {
@@ -300,14 +337,20 @@ export async function fetchOhlcvWeb(symbol, bars = 240, cloudDataCache = null) {
     }
   }
 
-  // 2. Try cloud-synced OHLCV / snapshot from GitHub Actions (`docs/data/cloud_state.json`)
+  // 2. Try cloud-synced OHLCV from GitHub Actions (`docs/data/cloud_state.json`)
   if (cloudDataCache?.ohlcv_cache?.[inst.symbol]?.length >= 60) {
-    return {
+    const out = {
       rows: cloudDataCache.ohlcv_cache[inst.symbol].slice(-bars),
       source: cloudDataCache.sources?.[inst.symbol] || "github_cloud_sync",
     };
+    _MEM_CACHE.set(cacheKey, { ...out, ts: Date.now() });
+    pruneMemoryCache();
+    return out;
   }
 
   // 3. Calibrated simulation fallback (works 100% offline/CORS-free)
-  return { rows: generateCalibratedOhlcv(inst, bars), source: "browser_calibrated_sim" };
+  const out = { rows: generateCalibratedOhlcv(inst, bars), source: "browser_calibrated_sim" };
+  _MEM_CACHE.set(cacheKey, { ...out, ts: Date.now() });
+  pruneMemoryCache();
+  return out;
 }

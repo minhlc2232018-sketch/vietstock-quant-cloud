@@ -100,9 +100,10 @@ def infer_instrument(symbol: str) -> InstrumentInfo:
 class MarketDataProvider:
     """Fetches live OHLCV data from Vietstock/Binance/Yahoo with calibrated offline fallback."""
 
-    def __init__(self, timeout_sec: float = 3.5, prefer_live: bool = True) -> None:
+    def __init__(self, timeout_sec: float = 3.5, prefer_live: bool = True, max_cache_entries: int = 48) -> None:
         self.timeout_sec = timeout_sec
         self.prefer_live = prefer_live
+        self.max_cache_entries = max_cache_entries
         self._cache: Dict[Tuple[str, int], Tuple[pd.DataFrame, str, float]] = {}
         self._session = requests.Session()
         self._session.headers.update(
@@ -113,6 +114,26 @@ class MarketDataProvider:
             }
         )
 
+    def prune_cache(self, ttl_sec: float = 180.0) -> int:
+        """Evict expired and oldest cached DataFrames to keep RAM footprint bounded."""
+        now_ts = time.time()
+        expired = [k for k, (_, _, ts) in self._cache.items() if now_ts - ts >= ttl_sec]
+        for k in expired:
+            self._cache.pop(k, None)
+        removed = len(expired)
+        if len(self._cache) > self.max_cache_entries:
+            ordered = sorted(self._cache.items(), key=lambda kv: kv[1][2])
+            excess = len(self._cache) - self.max_cache_entries
+            for k, _ in ordered[:excess]:
+                self._cache.pop(k, None)
+                removed += 1
+        return removed
+
+    def clear_cache(self) -> int:
+        count = len(self._cache)
+        self._cache.clear()
+        return count
+
     def get_ohlcv(
         self,
         symbol: str,
@@ -120,6 +141,7 @@ class MarketDataProvider:
         force_simulated: bool = False,
     ) -> Tuple[pd.DataFrame, str]:
         """Return (DataFrame[date, open, high, low, close, volume], data_source)."""
+        self.prune_cache()
         inst = infer_instrument(symbol)
         cache_key = (inst.symbol, bars)
         now_ts = time.time()
@@ -134,11 +156,13 @@ class MarketDataProvider:
             if live_result is not None:
                 df_live, src = live_result
                 self._cache[cache_key] = (df_live.copy(), src, now_ts)
+                self.prune_cache()
                 return df_live, src
 
         df_sim = self._generate_calibrated_ohlcv(inst, bars)
         src = "calibrated_simulation"
         self._cache[cache_key] = (df_sim.copy(), src, now_ts)
+        self.prune_cache()
         return df_sim, src
 
     def _try_fetch_live(self, inst: InstrumentInfo, bars: int) -> Optional[Tuple[pd.DataFrame, str]]:

@@ -1,0 +1,9 @@
+{
+  "name": "Vietstock Quant Cloud",
+  "short_name": "QuantCloud",
+  "description": "Hệ thống Tự động Giao dịch Định lượng Đa tài sản & Lọc Vĩ mô Khủng hoảng",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#070c17",
+  "theme_color": "#0f172a"
+}

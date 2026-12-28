@@ -322,3 +322,22 @@ class TradingDatabase:
                         writer.writerows([tuple(r) for r in rows])
                     else:
                         writer.writerow(["empty"])
+
+    def prune_old_records(self, max_sims: int = 100, max_orders: int = 300) -> int:
+        """Auto-cleanup old simulations/orders and VACUUM DB to prevent storage bloat."""
+        deleted = 0
+        with self._connect() as conn:
+            cur1 = conn.execute(
+                "DELETE FROM simulations WHERE id NOT IN (SELECT id FROM simulations ORDER BY id DESC LIMIT ?)",
+                (max_sims,),
+            )
+            deleted += cur1.rowcount or 0
+            cur2 = conn.execute(
+                "DELETE FROM auto_orders WHERE id NOT IN (SELECT id FROM auto_orders ORDER BY id DESC LIMIT ?)",
+                (max_orders,),
+            )
+            deleted += cur2.rowcount or 0
+        if deleted > 0:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute("VACUUM")
+        return deleted

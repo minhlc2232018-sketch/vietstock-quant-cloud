@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import importlib.util
 import json
 import sys
@@ -28,6 +29,7 @@ if __package__ in (None, ""):
 from .config import GLOBAL_MULTI_ASSET_UNIVERSE, VN_SECTOR_WATCHLIST
 from .data_provider import MarketDataProvider
 from .database import TradingDatabase
+from .macro_intel import build_macro_snapshot
 from .simulator import run_auto_scan_and_execute
 
 
@@ -38,20 +40,37 @@ def build_cloud_state(force_simulated: bool = False) -> Dict[str, Any]:
     provider = MarketDataProvider(prefer_live=not force_simulated)
     db = TradingDatabase()
 
+    # Step 1: Build live macro & geopolitical intelligence first to gate signals
+    macro_pre = build_macro_snapshot(scan_rows=None, prefer_live=not force_simulated)
+
+    # Step 2: Run 42-asset cross-validated scanner with macro context
     scan_res = run_auto_scan_and_execute(
         capital_per_trade_vnd=100_000_000.0,
         min_confidence=55.0,
         provider=provider,
         db=db,
         force_simulated=force_simulated,
+        macro_context=macro_pre,
     )
 
+    # Step 3: Enrich macro snapshot with actual internal cross-asset breadth
+    macro_final = build_macro_snapshot(
+        scan_rows=scan_res["scan_results"],
+        prefer_live=not force_simulated,
+    )
+
+    # Step 4: Store compact 160-bar OHLCV cache for lean web/mobile bandwidth
     ohlcv_cache: Dict[str, Any] = {}
     sources: Dict[str, str] = {}
     for inst in VN_SECTOR_WATCHLIST + GLOBAL_MULTI_ASSET_UNIVERSE:
-        df, src = provider.get_ohlcv(inst.symbol, bars=240, force_simulated=force_simulated)
-        ohlcv_cache[inst.symbol] = df.tail(240).to_dict(orient="records")
+        df, src = provider.get_ohlcv(inst.symbol, bars=200, force_simulated=force_simulated)
+        ohlcv_cache[inst.symbol] = df.tail(160).to_dict(orient="records")
         sources[inst.symbol] = src
+
+    # Auto-cleanup old DB records & in-memory cache
+    db.prune_old_records(max_sims=100, max_orders=300)
+    provider.clear_cache()
+    gc.collect()
 
     vn_tz = timezone(timedelta(hours=7))
     updated_at = datetime.now(vn_tz).strftime("%Y-%m-%d %H:%M:%S ICT")
@@ -60,9 +79,10 @@ def build_cloud_state(force_simulated: bool = False) -> Dict[str, Any]:
         "updated_at": updated_at,
         "dominant_regime": scan_res["dominant_regime"],
         "total_scanned": scan_res["total_scanned"],
+        "macro_intel": macro_final,
         "latest_scan": scan_res["scan_results"],
         "positions": db.get_positions(),
-        "orders": db.get_orders(limit=100),
+        "orders": db.get_orders(limit=80),
         "sources": sources,
         "ohlcv_cache": ohlcv_cache,
     }
@@ -80,7 +100,11 @@ def main() -> None:
     parser.add_argument("--offline", action="store_true", help="Force calibrated offline data")
     args = parser.parse_args()
     res = build_cloud_state(force_simulated=args.offline)
-    print(f"Cloud state written to {DOCS_DATA_PATH} | Scanned: {res['total_scanned']} | Updated: {res['updated_at']}")
+    macro = res["macro_intel"]
+    print(
+        f"Cloud state written to {DOCS_DATA_PATH} | Scanned: {res['total_scanned']} | "
+        f"Macro: {macro['macro_regime']} ({macro['crisis_probability_score']}/100) | Updated: {res['updated_at']}"
+    )
 
 
 if __name__ == "__main__":

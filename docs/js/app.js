@@ -5,13 +5,20 @@ import {
   HISTORICAL_CRISES,
   MARKET_SPECS,
   VN_SECTOR_WATCHLIST,
+  clearMemoryCache,
+  pruneMemoryCache,
 } from "./market_data.js";
 import { runBrowserAutoScanJS, simulate100MVndJS } from "./quant_engine.js";
 
-const STORAGE_KEY = "vietstock_quant_cloud_state_v1";
+const STORAGE_KEY = "vq_pro_state_v2";
+const PW_HASH_KEY = "vq_pro_pw_hash_v1";
+const AUTH_SESSION_KEY = "vq_pro_auth_ok";
+const MAX_ORDERS_STORED = 60;
+const AUTO_LOCK_MS = 15 * 60 * 1000;
 
 let appState = {
   cloudCache: null,
+  macro_intel: null,
   latest_scan: [],
   positions: [],
   orders: [],
@@ -19,21 +26,121 @@ let appState = {
   globalFilter: "ALL",
 };
 
+let lastActivityTs = Date.now();
+let booted = false;
+
 const fmtVND = (n) => Number(n || 0).toLocaleString("vi-VN") + " đ";
 const fmtNum = (n, d = 2) => Number(n || 0).toLocaleString("vi-VN", { maximumFractionDigits: d });
 
+// Lightweight SHA-256 helper (uses Web Crypto API; falls back cleanly for non-HTTPS contexts)
+async function sha256Hex(text) {
+  if (window.crypto?.subtle) {
+    const buf = new TextEncoder().encode(String(text));
+    const digest = await window.crypto.subtle.digest("SHA-256", buf);
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  // Simple fallback hash for plain http:// old browsers
+  let h1 = 0xdeadbeef ^ text.length;
+  let h2 = 0x41c6ce57 ^ text.length;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return "fb_" + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+}
+
+async function getExpectedPwHash() {
+  const custom = localStorage.getItem(PW_HASH_KEY);
+  if (custom) return custom;
+  return sha256Hex("8385");
+}
+
+function getStorageBytes() {
+  let total = 0;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i) || "";
+      total += (k.length + (localStorage.getItem(k) || "").length) * 2;
+    }
+  } catch (_) {}
+  return total;
+}
+
+function autoCleanCache(manual = false) {
+  let freedBytes = 0;
+  const beforeBytes = getStorageBytes();
+
+  // 1. Remove legacy/stale keys from older schema versions
+  try {
+    const staleKeys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i) || "";
+      if (k.startsWith("vietstock_quant_") && k !== STORAGE_KEY) staleKeys.push(k);
+    }
+    staleKeys.forEach((k) => localStorage.removeItem(k));
+  } catch (_) {}
+
+  // 2. Cap stored orders & compact scan snapshots
+  if (appState.orders.length > MAX_ORDERS_STORED) {
+    appState.orders = appState.orders.slice(0, MAX_ORDERS_STORED);
+  }
+  if (appState.latest_scan.length > 50) {
+    appState.latest_scan = appState.latest_scan.slice(0, 50);
+  }
+
+  // 3. Clear in-memory OHLCV cache
+  const memCleared = manual ? clearMemoryCache() : pruneMemoryCache();
+  if (manual && appState.cloudCache?.ohlcv_cache) {
+    // Release heavy OHLCV arrays from RAM until next fetch/reload
+    appState.cloudCache.ohlcv_cache = {};
+  }
+
+  saveLocal();
+  const afterBytes = getStorageBytes();
+  freedBytes = Math.max(0, beforeBytes - afterBytes);
+  updateCacheBadge();
+  return { freedKB: (freedBytes / 1024).toFixed(1), totalKB: (afterBytes / 1024).toFixed(1), memCleared };
+}
+
+function updateCacheBadge() {
+  const kb = (getStorageBytes() / 1024).toFixed(1);
+  const pill = document.getElementById("cache-pill");
+  if (pill) pill.textContent = `Cache: ${kb} KB`;
+  const detail = document.getElementById("cache-detail");
+  if (detail) {
+    detail.textContent = `LocalStorage hiện dùng ${kb} KB / 5.120 KB (Tự động dọn khi mở app, sau mỗi lần quét và khi chuyển nền).`;
+  }
+}
+
 function saveLocal() {
   try {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        latest_scan: appState.latest_scan,
-        positions: appState.positions,
-        orders: appState.orders,
-        last_sync: appState.last_sync,
-      })
-    );
-  } catch (_) {}
+    const compactPayload = {
+      latest_scan: (appState.latest_scan || []).slice(0, 48).map((s) => ({
+        symbol: s.symbol, asset_class: s.asset_class, sector: s.sector, category: s.category,
+        price: s.price, regime: s.regime, action: s.action, direction: s.direction,
+        confidence: s.confidence, composite_score: s.composite_score,
+        entry_price: s.entry_price, entry_zone_low: s.entry_zone_low, entry_zone_high: s.entry_zone_high,
+        stop_loss: s.stop_loss, take_profit_1: s.take_profit_1, risk_reward: s.risk_reward,
+        agreement_count: s.agreement_count, total_pillars: s.total_pillars,
+        consensus_status: s.consensus_status, veto_flags: (s.veto_flags || []).slice(0, 2),
+        sub_scores: s.sub_scores, data_source: s.data_source,
+      })),
+      positions: (appState.positions || []).slice(0, 40),
+      orders: (appState.orders || []).slice(0, MAX_ORDERS_STORED),
+      macro_intel: appState.macro_intel,
+      last_sync: appState.last_sync,
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(compactPayload));
+  } catch (_) {
+    // Emergency auto-trim if browser quota exceeded
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch (__) {}
+  }
+  updateCacheBadge();
 }
 
 function loadLocal() {
@@ -51,20 +158,22 @@ async function loadCloudState(forceReplace = false) {
     if (resp.ok) {
       const cloud = await resp.json();
       appState.cloudCache = cloud;
+      appState.macro_intel = cloud.macro_intel || null;
       const local = loadLocal();
       if (forceReplace || !local || !local.orders?.length) {
         appState.latest_scan = cloud.latest_scan || [];
         appState.positions = cloud.positions || [];
         appState.orders = cloud.orders || [];
         appState.last_sync = cloud.updated_at || "GitHub Cloud";
-        saveLocal();
       } else {
-        appState.latest_scan = local.latest_scan || cloud.latest_scan || [];
-        appState.positions = local.positions || cloud.positions || [];
-        appState.orders = local.orders || cloud.orders || [];
+        appState.latest_scan = local.latest_scan?.length ? local.latest_scan : cloud.latest_scan || [];
+        appState.positions = local.positions?.length ? local.positions : cloud.positions || [];
+        appState.orders = local.orders?.length ? local.orders : cloud.orders || [];
         appState.last_sync = local.last_sync || cloud.updated_at;
       }
-      document.getElementById("cloud-sync-pill").textContent = "Cloud Sync: " + appState.last_sync;
+      saveLocal();
+      const info = document.getElementById("cloud-sync-info");
+      if (info) info.textContent = `Đồng bộ gần nhất: ${appState.last_sync} · Tự động dọn cache mượt mà`;
       return;
     }
   } catch (_) {}
@@ -74,25 +183,35 @@ async function loadCloudState(forceReplace = false) {
     appState.latest_scan = local.latest_scan || [];
     appState.positions = local.positions || [];
     appState.orders = local.orders || [];
+    appState.macro_intel = local.macro_intel || null;
     appState.last_sync = local.last_sync || "LocalStorage";
   }
-  document.getElementById("cloud-sync-pill").textContent = "Chế độ Web Trực tiếp";
 }
 
 function switchTab(id) {
   document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
-  document.querySelectorAll(".tab-btn").forEach((b) => {
+  document.querySelectorAll(".tab-btn, .m-tab").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === id);
   });
   const target = document.getElementById("tab-" + id);
   if (target) target.classList.add("active");
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 function actionBadge(action) {
   if (!action) return '<span class="badge b-hold">CHƯA QUÉT</span>';
   if (action.includes("BUY")) return `<span class="badge b-buy">${action}</span>`;
   if (action.includes("SELL")) return `<span class="badge b-sell">${action}</span>`;
-  return `<span class="badge b-hold">${action}</span>`;
+  return `<span class="badge b-hold">HOLD (Đứng ngoài)</span>`;
+}
+
+function consensusBadge(sc) {
+  if (!sc || sc.consensus_status === undefined) return '<span class="badge b-hold">—</span>';
+  const ratio = `${sc.agreement_count ?? 0}/${sc.total_pillars ?? 4}`;
+  if (sc.consensus_status === "VERIFIED_ENTRY") return `<span class="badge b-buy">✓ ${ratio} Đạt chuẩn</span>`;
+  if (sc.consensus_status === "BLOCKED_MACRO") return `<span class="badge b-block">🛡 Vĩ mô chặn</span>`;
+  if (sc.consensus_status === "VETOED_CONFLICT") return `<span class="badge b-veto">⚠ ${ratio} Xung đột</span>`;
+  return `<span class="badge b-hold">○ ${ratio} Theo dõi</span>`;
 }
 
 function categoryBadge(cat) {
@@ -102,102 +221,181 @@ function categoryBadge(cat) {
 }
 
 function assetClassLabel(ac) {
-  const labels = {
+  return {
     VN_DERIVATIVE: "Phái sinh (PS)",
     FOREX: "Ngoại hối (FX)",
-    CRYPTO: "Tiền điện tử (Crypto)",
+    CRYPTO: "Crypto",
     COMMODITY: "Hàng hóa (HH)",
-  };
-  return labels[ac] || ac;
+  }[ac] || ac;
+}
+
+function macroBadgeClass(regime) {
+  if (regime === "CRISIS_ALERT") return "danger-pill";
+  if (regime === "ELEVATED_STRESS") return "warn-pill";
+  if (regime === "RISK_ON_EXPANSION") return "ok-pill";
+  return "";
 }
 
 function renderAll() {
   renderOverviewKPIs();
   renderWatchlist();
+  renderMacroTab();
   renderAutoLogs();
+  updateCacheBadge();
 }
 
 function renderOverviewKPIs() {
   const openPos = (appState.positions || []).filter((p) => p.status === "OPEN");
   const totalUnrl = openPos.reduce((a, b) => a + (b.unrealized_pnl_vnd || 0), 0);
-  const regimes = {};
-  (appState.latest_scan || []).forEach((s) => { regimes[s.regime] = (regimes[s.regime] || 0) + 1; });
-  const topRegime = Object.entries(regimes).sort((a, b) => b[1] - a[1])[0]?.[0] || "SIDEWAYS_RANGE";
-  document.getElementById("regime-pill").textContent = "Chế độ Vĩ mô: " + topRegime;
+  const verifiedCount = (appState.latest_scan || []).filter((s) => s.consensus_status === "VERIFIED_ENTRY").length;
+  const macro = appState.macro_intel || { macro_regime: "NEUTRAL_CAUTIOUS", crisis_probability_score: 35 };
+
+  const mPill = document.getElementById("macro-pill");
+  mPill.className = "status-pill " + macroBadgeClass(macro.macro_regime);
+  mPill.textContent = `Vĩ mô: ${macro.macro_regime} (${macro.crisis_probability_score}/100)`;
 
   document.getElementById("overview-kpis").innerHTML = `
     <div class="card card-clickable" data-jump="watchlist" style="margin-bottom:0;">
-      <div class="kpi-label">Cổ phiếu Việt Nam (Bấm để xem)</div>
-      <div class="kpi-val">${VN_SECTOR_WATCHLIST.length} mã (10 ngành)</div>
+      <div class="kpi-label">Cổ phiếu VN (10 ngành)</div>
+      <div class="kpi-val num">${VN_SECTOR_WATCHLIST.length} mã</div>
+      <div class="kpi-sub">Đủ chuẩn đồng thuận: <strong class="pos">${verifiedCount}/42</strong> toàn hệ thống</div>
     </div>
-    <div class="card card-clickable" data-jump="global" style="margin-bottom:0; border-color:rgba(6,182,212,0.45);">
-      <div class="kpi-label">Đa tài sản Toàn cầu (Bấm để mở danh sách)</div>
-      <div class="kpi-val info">${GLOBAL_MULTI_ASSET_UNIVERSE.length} mã (PS · FX · Crypto · HH) →</div>
+    <div class="card card-clickable" data-jump="global" style="margin-bottom:0; border-color:rgba(34,211,238,0.4);">
+      <div class="kpi-label">PS · FX · Crypto · Hàng hóa</div>
+      <div class="kpi-val info num">${GLOBAL_MULTI_ASSET_UNIVERSE.length} mã →</div>
+      <div class="kpi-sub">Bấm xem danh sách 2 chiều</div>
+    </div>
+    <div class="card card-clickable" data-jump="macro" style="margin-bottom:0;">
+      <div class="kpi-label">Xác suất Khủng hoảng</div>
+      <div class="kpi-val num ${macro.crisis_probability_score >= 70 ? "neg" : macro.crisis_probability_score >= 50 ? "warn" : "pos"}">${macro.crisis_probability_score}/100</div>
+      <div class="kpi-sub">${macro.macro_regime}</div>
     </div>
     <div class="card card-clickable" data-jump="autologs" style="margin-bottom:0;">
-      <div class="kpi-label">Vị thế Tự động Đang mở</div>
-      <div class="kpi-val">${openPos.length} lệnh</div>
-    </div>
-    <div class="card card-clickable" data-jump="autologs" style="margin-bottom:0;">
-      <div class="kpi-label">Lãi/Lỗ Tạm tính Auto-Bot</div>
-      <div class="kpi-val ${totalUnrl >= 0 ? "pos" : "neg"}">${fmtVND(totalUnrl)}</div>
+      <div class="kpi-label">Auto-Bot (${openPos.length} lệnh mở)</div>
+      <div class="kpi-val num ${totalUnrl >= 0 ? "pos" : "neg"}">${fmtVND(totalUnrl)}</div>
+      <div class="kpi-sub">PnL tạm tính</div>
     </div>
   `;
 
-  document.querySelectorAll(".card-clickable").forEach((card) => {
-    card.addEventListener("click", () => switchTab(card.dataset.jump));
+  document.querySelectorAll(".card-clickable").forEach((c) => {
+    c.addEventListener("click", () => switchTab(c.dataset.jump));
   });
 }
 
 function renderWatchlist() {
+  const q = (document.getElementById("vn-search").value || "").trim().toUpperCase();
   const sec = document.getElementById("sector-filter").value;
   const cat = document.getElementById("cat-filter").value;
   const sMap = Object.fromEntries((appState.latest_scan || []).map((s) => [s.symbol, s]));
 
   const vnFiltered = VN_SECTOR_WATCHLIST.filter(
-    (x) => (sec === "ALL" || x.sector === sec) && (cat === "ALL" || x.category === cat)
+    (x) =>
+      (sec === "ALL" || x.sector === sec) &&
+      (cat === "ALL" || x.category === cat) &&
+      (!q || x.symbol.includes(q) || x.name.toUpperCase().includes(q) || x.sector.toUpperCase().includes(q))
   );
 
+  // Desktop VN table
   document.getElementById("vn-watchlist-body").innerHTML = vnFiltered.map((item) => {
     const sc = sMap[item.symbol];
     const px = sc ? fmtNum(sc.price, 0) : fmtNum(item.base_price, 0);
-    const sigHtml = sc ? `${actionBadge(sc.action)} <small style="color:var(--muted)">(${sc.confidence}%)</small>` : actionBadge(null);
-    const levels = sc ? `${fmtNum(sc.entry_price, 0)} / <span class="neg">${fmtNum(sc.stop_loss, 0)}</span> / <span class="pos">${fmtNum(sc.take_profit_1, 0)}</span>` : "—";
+    const levels = sc
+      ? sc.action === "HOLD"
+        ? `<small style="color:var(--muted)">Tham chiếu ATR: ${fmtNum(sc.entry_price, 0)} / ${fmtNum(sc.stop_loss, 0)}</small>`
+        : `<span class="num">${fmtNum(sc.entry_zone_low || sc.entry_price, 0)}–${fmtNum(sc.entry_zone_high || sc.entry_price, 0)}</span><br><small>SL <span class="neg">${fmtNum(sc.stop_loss, 0)}</span> · TP <span class="pos">${fmtNum(sc.take_profit_1, 0)}</span></small>`
+      : "—";
     return `
       <tr>
         <td><strong>${item.sector}</strong></td>
         <td><strong>${item.symbol}</strong><br><small style="color:var(--muted)">${item.exchange}</small></td>
         <td>${categoryBadge(item.category)}<br><small style="color:var(--muted)">${item.name}</small></td>
-        <td>${px} đ<br>${sigHtml}</td>
-        <td>${item.pe_ratio}x</td>
-        <td>${item.pb_ratio}x</td>
-        <td>${item.roe_pct}%</td>
+        <td class="num"><strong>${px} đ</strong><br>${sc ? actionBadge(sc.action) : actionBadge(null)}</td>
+        <td>${consensusBadge(sc)}</td>
+        <td class="num"><small>PE ${item.pe_ratio} · PB ${item.pb_ratio}<br>ROE ${item.roe_pct}%</small></td>
         <td>${levels}</td>
         <td><button class="btn btn-primary btn-sm sim-trigger" data-sym="${item.symbol}">Mô phỏng 100Tr</button></td>
       </tr>
     `;
   }).join("");
 
-  const globalFiltered = GLOBAL_MULTI_ASSET_UNIVERSE.filter(
+  // Mobile VN cards
+  document.getElementById("vn-watchlist-cards").innerHTML = vnFiltered.map((item) => {
+    const sc = sMap[item.symbol];
+    const px = sc ? fmtNum(sc.price, 0) : fmtNum(item.base_price, 0);
+    return `
+      <div class="asset-card">
+        <div class="asset-card-top">
+          <div>
+            <strong style="font-size:15px;">${item.symbol}</strong> ${categoryBadge(item.category)}
+            <div style="font-size:11px; color:var(--muted); margin-top:2px;">${item.sector} · ${item.name}</div>
+          </div>
+          <div style="text-align:right;" class="num">
+            <strong style="font-size:15px;">${px} đ</strong>
+            <div style="margin-top:2px;">${sc ? actionBadge(sc.action) : ""}</div>
+          </div>
+        </div>
+        <div class="asset-card-grid num">
+          <div><span style="color:var(--muted);">Rà soát</span><br>${consensusBadge(sc)}</div>
+          <div><span style="color:var(--muted);">SL</span><br><strong class="neg">${sc ? fmtNum(sc.stop_loss, 0) : "—"}</strong></div>
+          <div><span style="color:var(--muted);">TP1</span><br><strong class="pos">${sc ? fmtNum(sc.take_profit_1, 0) : "—"}</strong></div>
+        </div>
+        <button class="btn btn-primary btn-sm sim-trigger" data-sym="${item.symbol}" style="justify-content:center; width:100%;">🎯 Mô phỏng 100 Triệu (${item.symbol})</button>
+      </div>
+    `;
+  }).join("");
+
+  const gFiltered = GLOBAL_MULTI_ASSET_UNIVERSE.filter(
     (x) => appState.globalFilter === "ALL" || x.asset_class === appState.globalFilter
   );
 
-  document.getElementById("global-universe-body").innerHTML = globalFiltered.map((item) => {
+  // Desktop Global table
+  document.getElementById("global-universe-body").innerHTML = gFiltered.map((item) => {
     const sc = sMap[item.symbol];
     const dec = item.asset_class === "FOREX" ? 4 : 2;
     const px = sc ? fmtNum(sc.price, dec) : fmtNum(item.base_price, dec);
-    const levels = sc ? `${fmtNum(sc.entry_price, dec)} / <span class="neg">${fmtNum(sc.stop_loss, dec)}</span> / <span class="pos">${fmtNum(sc.take_profit_1, dec)}</span>` : "—";
+    const levels = sc
+      ? sc.action === "HOLD"
+        ? `<small style="color:var(--muted)">Tham chiếu ATR: ${fmtNum(sc.entry_price, dec)}</small>`
+        : `<span class="num">${fmtNum(sc.entry_price, dec)}</span><br><small>SL <span class="neg">${fmtNum(sc.stop_loss, dec)}</span> · TP <span class="pos">${fmtNum(sc.take_profit_1, dec)}</span></small>`
+      : "—";
     return `
       <tr>
         <td><span class="badge b-value">${assetClassLabel(item.asset_class)}</span></td>
         <td><strong>${item.symbol}</strong><br><small style="color:var(--muted)">${item.exchange}</small></td>
         <td><strong>${item.name}</strong><br><small style="color:var(--muted)">${item.rationale}</small></td>
-        <td>${px}</td>
-        <td>${sc ? actionBadge(sc.action) + " " + sc.direction + ` <small style="color:var(--muted)">(${sc.confidence}%)</small>` : actionBadge(null)}</td>
+        <td class="num"><strong>${px}</strong></td>
+        <td>${sc ? actionBadge(sc.action) + " " + sc.direction : actionBadge(null)}</td>
+        <td>${consensusBadge(sc)}</td>
         <td>${levels}</td>
-        <td>${sc ? "1:" + sc.risk_reward : "—"}</td>
         <td><button class="btn btn-primary btn-sm sim-trigger" data-sym="${item.symbol}">Mô phỏng 100Tr</button></td>
       </tr>
+    `;
+  }).join("");
+
+  // Mobile Global cards
+  document.getElementById("global-universe-cards").innerHTML = gFiltered.map((item) => {
+    const sc = sMap[item.symbol];
+    const dec = item.asset_class === "FOREX" ? 4 : 2;
+    const px = sc ? fmtNum(sc.price, dec) : fmtNum(item.base_price, dec);
+    return `
+      <div class="asset-card">
+        <div class="asset-card-top">
+          <div>
+            <strong style="font-size:15px;">${item.symbol}</strong> <span class="badge b-value">${assetClassLabel(item.asset_class)}</span>
+            <div style="font-size:11px; color:var(--muted); margin-top:2px;">${item.name}</div>
+          </div>
+          <div style="text-align:right;" class="num">
+            <strong style="font-size:15px;">${px}</strong>
+            <div style="margin-top:2px;">${sc ? actionBadge(sc.action) : ""}</div>
+          </div>
+        </div>
+        <div class="asset-card-grid num">
+          <div><span style="color:var(--muted);">Rà soát</span><br>${consensusBadge(sc)}</div>
+          <div><span style="color:var(--muted);">SL</span><br><strong class="neg">${sc ? fmtNum(sc.stop_loss, dec) : "—"}</strong></div>
+          <div><span style="color:var(--muted);">TP1</span><br><strong class="pos">${sc ? fmtNum(sc.take_profit_1, dec) : "—"}</strong></div>
+        </div>
+        <button class="btn btn-primary btn-sm sim-trigger" data-sym="${item.symbol}" style="justify-content:center; width:100%;">🎯 Mô phỏng 100 Triệu (${item.symbol})</button>
+      </div>
     `;
   }).join("");
 
@@ -210,6 +408,18 @@ function renderWatchlist() {
   });
 }
 
+function renderScoreBar(label, value) {
+  const pct = Math.min(100, Math.abs(value));
+  const color = value >= 12 ? "#10b981" : value <= -12 ? "#f43f5e" : "#64748b";
+  return `
+    <div class="bar-row">
+      <span style="color:var(--muted);">${label}</span>
+      <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:${color};"></div></div>
+      <strong class="num" style="color:${color}; text-align:right;">${value > 0 ? "+" : ""}${value}</strong>
+    </div>
+  `;
+}
+
 async function handleRunSim() {
   const symbol = document.getElementById("sim-symbol").value.trim().toUpperCase() || "HPG";
   const cap = Number(document.getElementById("sim-capital").value || DEFAULT_CAPITAL_VND);
@@ -220,27 +430,38 @@ async function handleRunSim() {
   const pnlCls = data.net_profit_vnd >= 0 ? "pos" : "neg";
 
   document.getElementById("sim-kpis").innerHTML = `
-    <div class="card"><div class="kpi-label">Mã & Nguồn dữ liệu</div><div class="kpi-val">${data.symbol} <small style="font-size:12px; color:var(--cyan)">(${data.data_source})</small></div></div>
-    <div class="card"><div class="kpi-label">Vốn Cuối kỳ</div><div class="kpi-val ${pnlCls}">${fmtVND(data.final_capital_vnd)}</div></div>
-    <div class="card"><div class="kpi-label">Lợi nhuận Ròng (ROI)</div><div class="kpi-val ${pnlCls}">${data.net_profit_vnd >= 0 ? "+" : ""}${fmtVND(data.net_profit_vnd)} (${data.roi_pct}%)</div></div>
-    <div class="card"><div class="kpi-label">Win Rate / Profit Factor</div><div class="kpi-val">${data.win_rate_pct}% / PF ${data.profit_factor}</div></div>
-    <div class="card"><div class="kpi-label">Max Drawdown</div><div class="kpi-val warn">-${data.max_drawdown_pct}%</div></div>
+    <div class="card" style="margin-bottom:0;"><div class="kpi-label">Mã & Nguồn</div><div class="kpi-val">${data.symbol}</div><div class="kpi-sub info">${data.data_source}</div></div>
+    <div class="card" style="margin-bottom:0;"><div class="kpi-label">Vốn Cuối kỳ</div><div class="kpi-val num ${pnlCls}">${fmtVND(data.final_capital_vnd)}</div></div>
+    <div class="card" style="margin-bottom:0;"><div class="kpi-label">Lãi / Lỗ Ròng</div><div class="kpi-val num ${pnlCls}">${data.net_profit_vnd >= 0 ? "+" : ""}${data.roi_pct}%</div><div class="kpi-sub num">${fmtVND(data.net_profit_vnd)}</div></div>
+    <div class="card" style="margin-bottom:0;"><div class="kpi-label">Win Rate / MaxDD</div><div class="kpi-val num">${data.win_rate_pct}% / <span class="warn">-${data.max_drawdown_pct}%</span></div><div class="kpi-sub">PF ${data.profit_factor} (${data.total_trades} lệnh)</div></div>
   `;
 
   const sig = data.current_signal;
+  const isHold = sig.action === "HOLD";
+  const headerTxt = isHold
+    ? `<div style="padding:8px 10px; border-radius:9px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.3); font-size:12px; margin-bottom:10px;">⚠ <strong>Chưa đạt điểm vào tối ưu (HOLD)</strong> — Các mốc giá bên dưới chỉ là tham chiếu kỹ thuật ATR, hệ thống không ép mua ngay.</div>`
+    : `<div style="padding:8px 10px; border-radius:9px; background:rgba(16,185,129,0.14); border:1px solid rgba(16,185,129,0.3); font-size:12px; margin-bottom:10px;">✓ <strong>Đạt chuẩn Rà soát chéo (${sig.agreement_count}/${sig.total_pillars})</strong> — Sẵn sàng thực thi ${sig.direction}.</div>`;
+
+  const s = sig.sub_scores;
   document.getElementById("sim-signal-card").innerHTML = `
-    <h3 style="font-size:15px; margin-bottom:10px;">Kế hoạch Điểm Vào / Điểm Ra Hiện tại (${fmtVND(cap)})</h3>
-    <p style="margin-bottom:8px;">Chế độ: <strong>${sig.regime}</strong> · Khuyến nghị: ${actionBadge(sig.action)} <strong>${sig.direction}</strong> (${sig.confidence}%)</p>
-    <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px; font-size:13px;">
-      <div>Điểm vào: <strong>${fmtNum(sig.entry_price)}</strong></div>
+    <h3 style="font-size:14.5px; margin-bottom:8px;">Rà soát Chéo 5 Trụ cột & Điểm Vào/Ra</h3>
+    ${headerTxt}
+    <p style="font-size:12px; margin-bottom:8px;">${actionBadge(sig.action)} ${consensusBadge(sig)} <small style="color:var(--muted);">Tin cậy ${sig.confidence}% · ${sig.regime}</small></p>
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:7px; margin-bottom:10px; font-size:12.5px;" class="num">
+      <div>Vùng vào: <strong>${fmtNum(sig.entry_zone_low)}–${fmtNum(sig.entry_zone_high)}</strong></div>
       <div>Cắt lỗ (SL): <strong class="neg">${fmtNum(sig.stop_loss)}</strong></div>
       <div>Chốt lời 1: <strong class="pos">${fmtNum(sig.take_profit_1)}</strong></div>
       <div>Chốt lời 2: <strong class="pos">${fmtNum(sig.take_profit_2)}</strong></div>
-      <div>Khối lượng: <strong>${sig.suggested_qty}</strong></div>
-      <div>R:R: <strong>1 : ${sig.risk_reward}</strong></div>
+      <div>KL đề xuất: <strong>${sig.suggested_qty}</strong></div>
+      <div>Tỷ lệ R:R: <strong>1 : ${sig.risk_reward}</strong></div>
     </div>
-    <p style="font-size:12px; color:var(--muted);"><strong>Điểm thành phần:</strong> Trend ${sig.sub_scores.trend_turtle} | MeanRev ${sig.sub_scores.mean_reversion} | Momentum ${sig.sub_scores.momentum_flow} | Value ${sig.sub_scores.value_quality}</p>
-    <ul style="margin-top:8px; padding-left:18px; font-size:12px; color:#cbd5e1;">
+    ${renderScoreBar("Xu hướng/ST", s.trend_turtle)}
+    ${renderScoreBar("Hồi quy/Stoch", s.mean_reversion)}
+    ${renderScoreBar("Dòng tiền/CMF", s.momentum_flow)}
+    ${renderScoreBar("Cấu trúc/Phân kỳ", s.structure_timing)}
+    ${renderScoreBar("Giá trị/ROE", s.value_quality)}
+    ${(sig.veto_flags || []).length ? `<p style="font-size:11.5px; color:#fcd34d; margin-top:6px;"><strong>Cờ chặn:</strong> ${sig.veto_flags.join(" · ")}</p>` : ""}
+    <ul style="margin-top:8px; padding-left:18px; font-size:11.5px; color:#cbd5e1;">
       ${sig.reasons.map((r) => `<li>${r}</li>`).join("")}
     </ul>
   `;
@@ -248,7 +469,7 @@ async function handleRunSim() {
   const box = document.getElementById("equity-chart");
   const curve = data.equity_curve || [];
   if (curve.length) {
-    const w = 620, h = 210, pad = 20;
+    const w = 620, h = 210, pad = 22;
     const vals = curve.map((c) => c.equity_vnd);
     const minV = Math.min(...vals), maxV = Math.max(...vals);
     const span = Math.max(maxV - minV, 1);
@@ -257,53 +478,165 @@ async function handleRunSim() {
       const y = h - pad - ((c.equity_vnd - minV) / span) * (h - 2 * pad);
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     }).join(" ");
-    const color = vals[vals.length - 1] >= vals[0] ? "#10b981" : "#ef4444";
-    box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%"><polyline fill="none" stroke="${color}" stroke-width="2.5" points="${pts}" /><text x="${pad}" y="16" fill="#93a4c3" font-size="11">Max: ${fmtVND(maxV)} | Min: ${fmtVND(minV)}</text></svg>`;
+    const color = vals[vals.length - 1] >= vals[0] ? "#10b981" : "#f43f5e";
+    box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%"><polyline fill="none" stroke="${color}" stroke-width="2.6" points="${pts}" /><text x="${pad}" y="15" fill="#94a3b8" font-size="11">Cao nhất: ${fmtVND(maxV)} | Thấp nhất: ${fmtVND(minV)}</text></svg>`;
   }
 
   document.getElementById("sim-trades-body").innerHTML = (data.trades || []).map((t) => `
     <tr>
-      <td><strong>${t.direction}</strong></td><td>${t.entry_date}</td><td>${fmtNum(t.entry_price)}</td>
-      <td>${t.exit_date}</td><td>${fmtNum(t.exit_price)}</td><td>${t.qty}</td>
-      <td>${fmtVND(t.fees_tax_vnd)}</td>
-      <td class="${t.net_pnl_vnd >= 0 ? "pos" : "neg"}"><strong>${t.net_pnl_vnd >= 0 ? "+" : ""}${fmtVND(t.net_pnl_vnd)}</strong></td>
+      <td><strong>${t.direction}</strong></td><td>${t.entry_date}</td><td class="num">${fmtNum(t.entry_price)}</td>
+      <td>${t.exit_date}</td><td class="num">${fmtNum(t.exit_price)}</td><td class="num">${t.qty}</td>
+      <td class="num">${fmtVND(t.fees_tax_vnd)}</td>
+      <td class="num ${t.net_pnl_vnd >= 0 ? "pos" : "neg"}"><strong>${t.net_pnl_vnd >= 0 ? "+" : ""}${fmtVND(t.net_pnl_vnd)}</strong></td>
       <td>${t.reason}</td>
     </tr>
-  `).join("") || '<tr><td colspan="9" style="color:var(--muted);">Chưa phát sinh lệnh đóng trong giai đoạn này.</td></tr>';
+  `).join("") || '<tr><td colspan="9" style="color:var(--muted);">Không có phiên nào đạt đủ đồng thuận chéo để vào lệnh.</td></tr>';
+
+  document.getElementById("sim-trades-cards").innerHTML = (data.trades || []).map((t) => `
+    <div class="asset-card">
+      <div class="asset-card-top">
+        <strong>${t.direction}</strong>
+        <strong class="num ${t.net_pnl_vnd >= 0 ? "pos" : "neg"}">${t.net_pnl_vnd >= 0 ? "+" : ""}${fmtVND(t.net_pnl_vnd)}</strong>
+      </div>
+      <div style="font-size:11.5px; color:var(--muted);" class="num">${t.entry_date} (${fmtNum(t.entry_price)}) → ${t.exit_date} (${fmtNum(t.exit_price)}) · KL ${t.qty}</div>
+      <div style="font-size:11px;">${t.reason}</div>
+    </div>
+  `).join("") || '<div style="font-size:12px; color:var(--muted);">Không có lệnh khớp trong giai đoạn này.</div>';
+
+  pruneMemoryCache();
+}
+
+function renderMacroTab() {
+  const m = appState.macro_intel || {
+    macro_source: "offline_baseline",
+    macro_regime: "NEUTRAL_CAUTIOUS",
+    crisis_probability_score: 35,
+    risk_multiplier: 0.85,
+    pillar_scores: { volatility_stress: 35, fx_rate_stress: 35, geopolitical_news: 35, market_breadth: 35 },
+    indicators: {},
+    directives: ["Chưa có dữ liệu vĩ mô trực tuyến — áp dụng quản trị rủi ro thận trọng."],
+    headlines: [],
+  };
+
+  const score = m.crisis_probability_score || 0;
+  const angle = -90 + (score / 100) * 180;
+  const gColor = score >= 75 ? "#f43f5e" : score >= 55 ? "#f59e0b" : score >= 32 ? "#38bdf8" : "#10b981";
+
+  document.getElementById("macro-gauge-card").innerHTML = `
+    <h3 style="font-size:15px; margin-bottom:8px;">Đồng hồ Cảnh báo Khủng hoảng Toàn cầu</h3>
+    <div style="text-align:center;">
+      <svg viewBox="0 0 220 125" style="max-width:260px; width:100%;">
+        <path d="M 20 110 A 90 90 0 0 1 200 110" fill="none" stroke="rgba(148,163,184,0.2)" stroke-width="16" stroke-linecap="round"/>
+        <path d="M 20 110 A 90 90 0 0 1 200 110" fill="none" stroke="${gColor}" stroke-width="16" stroke-linecap="round"
+              stroke-dasharray="${(score / 100) * 283} 283"/>
+        <g transform="translate(110,110) rotate(${angle})">
+          <line x1="0" y1="0" x2="0" y2="-70" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+          <circle cx="0" cy="0" r="6" fill="#fff"/>
+        </g>
+        <text x="110" y="96" text-anchor="middle" fill="${gColor}" font-size="24" font-weight="800">${score}</text>
+      </svg>
+      <div style="margin-top:4px;"><span class="status-pill ${macroBadgeClass(m.macro_regime)}">${m.macro_regime}</span></div>
+      <div style="font-size:11.5px; color:var(--muted); margin-top:6px;">Hệ số phân bổ rủi ro: <strong>${Math.round((m.risk_multiplier || 1) * 100)}%</strong> · Nguồn: ${m.macro_source}</div>
+    </div>
+  `;
+
+  const ps = m.pillar_scores || {};
+  document.getElementById("macro-directives-card").innerHTML = `
+    <h3 style="font-size:15px; margin-bottom:10px;">Cấu trúc Áp lực & Chỉ thị Hành động</h3>
+    ${renderScoreBar("Sợ hãi VIX", ps.volatility_stress || 0)}
+    ${renderScoreBar("FX/Lãi suất/Dầu", ps.fx_rate_stress || 0)}
+    ${renderScoreBar("Tin địa chính trị", ps.geopolitical_news || 0)}
+    ${renderScoreBar("Độ rộng TT", ps.market_breadth || 0)}
+    <ul style="margin-top:10px; padding-left:18px; font-size:12px; color:#cbd5e1;">
+      ${(m.directives || []).map((d) => `<li>${d}</li>`).join("")}
+    </ul>
+  `;
+
+  const indEntries = Object.entries(m.indicators || {});
+  document.getElementById("macro-indicators-grid").innerHTML = indEntries.length
+    ? indEntries.map(([k, v]) => `
+        <div class="macro-tile">
+          <div style="font-size:11px; color:var(--muted);">${v.name} (${k})</div>
+          <div style="font-size:19px; font-weight:800;" class="num">${v.value} <small style="font-size:11px; color:var(--muted);">${v.unit}</small></div>
+          <div style="font-size:11.5px;" class="num">
+            1D: <span class="${v.change_1d_pct >= 0 ? "pos" : "neg"}">${v.change_1d_pct >= 0 ? "+" : ""}${v.change_1d_pct}%</span> ·
+            5D: <span class="${v.change_5d_pct >= 0 ? "pos" : "neg"}">${v.change_5d_pct >= 0 ? "+" : ""}${v.change_5d_pct}%</span>
+          </div>
+        </div>
+      `).join("")
+    : '<p style="font-size:12px; color:var(--muted);">Chưa tải được chỉ báo VIX/DXY/US10Y (chạy GitHub Actions Cloud Cron để cập nhật dữ liệu thực tế).</p>';
+
+  const news = m.headlines || [];
+  document.getElementById("macro-news-list").innerHTML = news.length
+    ? news.map((n) => `
+        <div class="news-item">
+          <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
+            <span class="badge ${n.sentiment === "RISK_OFF" ? "b-sell" : n.sentiment === "RISK_ON" ? "b-buy" : "b-hold"}">${n.sentiment}</span>
+            <small style="color:var(--muted);">${n.source} · ${n.published || ""}</small>
+          </div>
+          <a href="${n.link}" target="_blank" rel="noopener noreferrer">${n.title}</a>
+        </div>
+      `).join("")
+    : '<p style="font-size:12px; color:var(--muted);">Chế độ ngoại tuyến — chưa có tin tức RSS trực tuyến. Hệ thống không tự tạo tin giả.</p>';
 }
 
 async function handleAutoScan() {
   const res = await runBrowserAutoScanJS(appState.positions, appState.cloudCache, 55);
   appState.latest_scan = res.scan_results;
   appState.positions = res.positions;
-  appState.orders = [...res.new_orders, ...(appState.orders || [])].slice(0, 100);
+  appState.orders = [...res.new_orders, ...(appState.orders || [])].slice(0, MAX_ORDERS_STORED);
   appState.last_sync = res.scanned_at + " (Web)";
-  saveLocal();
+  autoCleanCache(false);
   renderAll();
-  alert(`Đã quét ${res.scan_results.length} tài sản trực tiếp trên trình duyệt! Khớp mới ${res.new_orders.length} lệnh.`);
+  const verified = res.scan_results.filter((s) => s.consensus_status === "VERIFIED_ENTRY").length;
+  alert(`Đã rà soát chéo ${res.scan_results.length} tài sản!\nĐạt chuẩn đồng thuận: ${verified} mã · Tự động khớp mới: ${res.new_orders.length} lệnh.`);
 }
 
 function renderAutoLogs() {
-  document.getElementById("positions-body").innerHTML = (appState.positions || []).map((p) => `
+  const posList = appState.positions || [];
+  document.getElementById("positions-body").innerHTML = posList.map((p) => `
     <tr>
       <td><span class="badge ${p.status === "OPEN" ? "b-buy" : "b-hold"}">${p.status}</span></td>
-      <td><strong>${p.symbol}</strong></td><td>${p.asset_class}</td><td>${p.direction}</td><td>${p.qty}</td>
-      <td>${fmtNum(p.entry_price)}</td><td>${fmtNum(p.current_price)}</td>
-      <td><span class="neg">${fmtNum(p.stop_loss)}</span> / <span class="pos">${fmtNum(p.take_profit_1)}</span></td>
-      <td class="${p.unrealized_pnl_vnd >= 0 ? "pos" : "neg"}">${fmtVND(p.unrealized_pnl_vnd)}</td>
-      <td>${p.confidence}%</td><td><small>${p.rationale}</small></td>
+      <td><strong>${p.symbol}</strong></td><td>${p.asset_class}</td><td>${p.direction}</td><td class="num">${p.qty}</td>
+      <td class="num">${fmtNum(p.entry_price)}</td><td class="num">${fmtNum(p.current_price)}</td>
+      <td class="num"><span class="neg">${fmtNum(p.stop_loss)}</span> / <span class="pos">${fmtNum(p.take_profit_1)}</span></td>
+      <td class="num ${p.unrealized_pnl_vnd >= 0 ? "pos" : "neg"}">${fmtVND(p.unrealized_pnl_vnd)}</td>
+      <td class="num">${p.confidence}%</td><td><small>${p.rationale}</small></td>
     </tr>
   `).join("") || '<tr><td colspan="11" style="color:var(--muted);">Chưa có vị thế tự động.</td></tr>';
 
-  document.getElementById("orders-body").innerHTML = (appState.orders || []).map((o) => `
+  document.getElementById("positions-cards").innerHTML = posList.map((p) => `
+    <div class="asset-card">
+      <div class="asset-card-top">
+        <div><strong>${p.symbol}</strong> <span class="badge ${p.status === "OPEN" ? "b-buy" : "b-hold"}">${p.status} · ${p.direction}</span></div>
+        <strong class="num ${p.unrealized_pnl_vnd >= 0 ? "pos" : "neg"}">${fmtVND(p.unrealized_pnl_vnd)}</strong>
+      </div>
+      <div style="font-size:11.5px; color:var(--muted);" class="num">KL ${p.qty} · Vào ${fmtNum(p.entry_price)} · SL ${fmtNum(p.stop_loss)} / TP ${fmtNum(p.take_profit_1)}</div>
+      <div style="font-size:11px;">${p.rationale}</div>
+    </div>
+  `).join("") || '<div style="font-size:12px; color:var(--muted);">Chưa có vị thế.</div>';
+
+  const ordList = appState.orders || [];
+  document.getElementById("orders-body").innerHTML = ordList.map((o) => `
     <tr>
-      <td>${o.created_at}</td><td><strong>${o.symbol}</strong></td><td>${o.order_type}</td>
-      <td>${actionBadge(o.side)}</td><td>${o.qty}</td><td>${fmtNum(o.price)}</td>
-      <td>${fmtVND((o.fee_vnd || 0) + (o.tax_vnd || 0))}</td>
-      <td class="${o.pnl_vnd >= 0 ? "pos" : "neg"}">${fmtVND(o.pnl_vnd)}</td>
+      <td><small>${o.created_at}</small></td><td><strong>${o.symbol}</strong></td><td>${o.order_type}</td>
+      <td>${actionBadge(o.side)}</td><td class="num">${o.qty}</td><td class="num">${fmtNum(o.price)}</td>
+      <td class="num">${fmtVND((o.fee_vnd || 0) + (o.tax_vnd || 0))}</td>
+      <td class="num ${o.pnl_vnd >= 0 ? "pos" : "neg"}">${fmtVND(o.pnl_vnd)}</td>
       <td><small>${o.data_source}</small></td><td><small>${o.rationale}</small></td>
     </tr>
   `).join("") || '<tr><td colspan="10" style="color:var(--muted);">Chưa có lệnh tự động.</td></tr>';
+
+  document.getElementById("orders-cards").innerHTML = ordList.map((o) => `
+    <div class="asset-card">
+      <div class="asset-card-top">
+        <div><strong>${o.symbol}</strong> ${actionBadge(o.side)}</div>
+        <strong class="num ${o.pnl_vnd >= 0 ? "pos" : "neg"}">${fmtVND(o.pnl_vnd)}</strong>
+      </div>
+      <div style="font-size:11px; color:var(--muted);">${o.created_at} · KL ${o.qty} @ ${fmtNum(o.price)}</div>
+      <div style="font-size:11px;">${o.rationale}</div>
+    </div>
+  `).join("") || '<div style="font-size:12px; color:var(--muted);">Chưa có lệnh.</div>';
 }
 
 function downloadCsv(filename, rows) {
@@ -318,6 +651,7 @@ function downloadCsv(filename, rows) {
   link.href = URL.createObjectURL(blob);
   link.download = filename;
   link.click();
+  URL.revokeObjectURL(link.href);
 }
 
 function initStaticSections() {
@@ -327,17 +661,17 @@ function initStaticSections() {
 
   document.getElementById("crises-grid").innerHTML = HISTORICAL_CRISES.map((c) => `
     <div class="card" style="margin-bottom:0; background:var(--panel-2);">
-      <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+      <div style="display:flex; justify-content:space-between; gap:8px; margin-bottom:6px;">
         <strong>${c.year}: ${c.name}</strong><span class="badge b-sell">${c.peak_to_trough}</span>
       </div>
       <p style="font-size:12px; color:var(--muted); margin-bottom:6px;"><strong>Nguyên nhân:</strong> ${c.root_cause}</p>
-      <p style="font-size:12px; color:#67e8f9;"><strong>Quy tắc phòng thủ:</strong> ${c.system_defense_rule}</p>
+      <p style="font-size:12px; color:#67e8f9;"><strong>Phòng thủ:</strong> ${c.system_defense_rule}</p>
     </div>
   `).join("");
 
   document.getElementById("methods-list").innerHTML = GLOBAL_QUANT_METHODS.map((m) => `
     <div class="card" style="margin-bottom:0; background:var(--panel-2);">
-      <strong style="display:block; margin-bottom:6px;">${m.name}</strong>
+      <strong style="display:block; margin-bottom:5px; font-size:13px;">${m.name}</strong>
       <p style="font-size:12px; color:var(--muted);">${m.usage}</p>
     </div>
   `).join("");
@@ -346,15 +680,55 @@ function initStaticSections() {
     <tr>
       <td><strong>${s.display_name}</strong></td><td>${s.lot_size}</td>
       <td>${(s.initial_margin_pct * 100).toFixed(1)}%</td><td>T+${s.settlement_days}</td>
-      <td>${s.allow_short ? '<span class="pos">Có (2 chiều)</span>' : "Không"}</td>
-      <td>Phí ${(s.buy_fee_rate * 100).toFixed(3)}% / Thuế ${(s.sell_tax_rate * 100).toFixed(2)}%</td>
+      <td>${s.allow_short ? '<span class="pos">Có</span>' : "Không"}</td>
+      <td>${(s.buy_fee_rate * 100).toFixed(3)}% / ${(s.sell_tax_rate * 100).toFixed(2)}%</td>
     </tr>
   `).join("");
 }
 
-async function boot() {
+function lockApp() {
+  sessionStorage.removeItem(AUTH_SESSION_KEY);
+  localStorage.removeItem(AUTH_SESSION_KEY);
+  document.getElementById("app-shell").style.display = "none";
+  document.getElementById("lock-screen").style.display = "flex";
+  document.getElementById("pin-input").value = "";
+  document.getElementById("lock-error").textContent = "";
+}
+
+async function unlockSuccess(remember) {
+  sessionStorage.setItem(AUTH_SESSION_KEY, "1");
+  if (remember) localStorage.setItem(AUTH_SESSION_KEY, "1");
+  document.getElementById("lock-screen").style.display = "none";
+  document.getElementById("app-shell").style.display = "block";
+  lastActivityTs = Date.now();
+  if (!booted) {
+    booted = true;
+    await bootApp();
+  }
+}
+
+async function attemptUnlock() {
+  const input = document.getElementById("pin-input").value.trim();
+  const errEl = document.getElementById("lock-error");
+  if (!input) {
+    errEl.textContent = "Vui lòng nhập mật khẩu.";
+    return;
+  }
+  const [enteredHash, expectedHash] = await Promise.all([sha256Hex(input), getExpectedPwHash()]);
+  if (enteredHash === expectedHash) {
+    errEl.textContent = "";
+    await unlockSuccess(document.getElementById("remember-login").checked);
+  } else {
+    errEl.textContent = "Mật khẩu không đúng. Vui lòng thử lại!";
+    document.getElementById("pin-input").value = "";
+  }
+}
+
+async function bootApp() {
   initStaticSections();
-  document.querySelectorAll(".tab-btn").forEach((b) => {
+  autoCleanCache(false);
+
+  document.querySelectorAll(".tab-btn, .m-tab").forEach((b) => {
     b.addEventListener("click", () => switchTab(b.dataset.tab));
   });
   document.querySelectorAll("#global-filter-bar .btn-filter").forEach((b) => {
@@ -365,17 +739,61 @@ async function boot() {
       renderWatchlist();
     });
   });
+
+  document.getElementById("vn-search").addEventListener("input", renderWatchlist);
   document.getElementById("sector-filter").addEventListener("change", renderWatchlist);
   document.getElementById("cat-filter").addEventListener("change", renderWatchlist);
   document.getElementById("btn-run-sim").addEventListener("click", handleRunSim);
   document.getElementById("btn-autoscan").addEventListener("click", handleAutoScan);
+  document.getElementById("btn-lock").addEventListener("click", lockApp);
+
+  const runManualClean = () => {
+    const stats = autoCleanCache(true);
+    alert(`Đã dọn sạch bộ nhớ đệm!\nRAM giải phóng: ${stats.memCleared} mục · Storage hiện tại: ${stats.totalKB} KB (đã dọn ${stats.freedKB} KB).`);
+  };
+  document.getElementById("btn-clean-cache").addEventListener("click", runManualClean);
+  document.getElementById("btn-clean-cache-2").addEventListener("click", runManualClean);
+
   document.getElementById("btn-sync-cloud").addEventListener("click", async () => {
     await loadCloudState(true);
+    autoCleanCache(false);
     renderAll();
-    alert("Đã nạp lại dữ liệu mới nhất từ GitHub Cloud!");
+    alert("Đã đồng bộ dữ liệu mới nhất từ GitHub Cloud!");
   });
   document.getElementById("btn-export-orders").addEventListener("click", () => downloadCsv("auto_orders.csv", appState.orders));
   document.getElementById("btn-export-positions").addEventListener("click", () => downloadCsv("auto_positions.csv", appState.positions));
+
+  document.getElementById("btn-change-pw").addEventListener("click", async () => {
+    const oldPw = document.getElementById("pw-old").value.trim();
+    const newPw = document.getElementById("pw-new").value.trim();
+    const msg = document.getElementById("pw-change-msg");
+    if (!newPw || newPw.length < 4) { msg.style.color = "#f43f5e"; msg.textContent = "Mật khẩu mới tối thiểu 4 ký tự."; return; }
+    const [oh, eh] = await Promise.all([sha256Hex(oldPw), getExpectedPwHash()]);
+    if (oh !== eh) { msg.style.color = "#f43f5e"; msg.textContent = "Mật khẩu cũ không đúng."; return; }
+    localStorage.setItem(PW_HASH_KEY, await sha256Hex(newPw));
+    document.getElementById("pw-old").value = "";
+    document.getElementById("pw-new").value = "";
+    msg.style.color = "#10b981";
+    msg.textContent = "Đã đổi mật khẩu thành công!";
+  });
+
+  document.getElementById("btn-reset-pw").addEventListener("click", () => {
+    localStorage.removeItem(PW_HASH_KEY);
+    alert("Đã khôi phục mật khẩu mặc định: 8385");
+  });
+
+  // Auto-clean cache when user switches away on mobile/desktop + auto-lock inactivity
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) autoCleanCache(false);
+  });
+  ["click", "touchstart", "keydown"].forEach((ev) => {
+    document.addEventListener(ev, () => { lastActivityTs = Date.now(); }, { passive: true });
+  });
+  setInterval(() => {
+    if (Date.now() - lastActivityTs > AUTO_LOCK_MS && document.getElementById("app-shell").style.display === "block") {
+      lockApp();
+    }
+  }, 60_000);
 
   await loadCloudState(false);
   if (!appState.latest_scan.length) {
@@ -388,4 +806,27 @@ async function boot() {
   renderAll();
 }
 
-boot();
+// Wire lock screen immediately before rendering app
+function initAuth() {
+  const pinInput = document.getElementById("pin-input");
+  document.getElementById("btn-toggle-pw").addEventListener("click", () => {
+    pinInput.type = pinInput.type === "password" ? "text" : "password";
+  });
+  pinInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") attemptUnlock();
+  });
+  document.querySelectorAll("#pin-pad .pad-key").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const k = btn.dataset.key;
+      if (k === "C") pinInput.value = pinInput.value.slice(0, -1);
+      else if (k === "OK") attemptUnlock();
+      else if (pinInput.value.length < 16) pinInput.value += k;
+    });
+  });
+
+  if (sessionStorage.getItem(AUTH_SESSION_KEY) === "1" || localStorage.getItem(AUTH_SESSION_KEY) === "1") {
+    unlockSuccess(false);
+  }
+}
+
+initAuth();

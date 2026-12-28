@@ -347,8 +347,9 @@ def run_auto_scan_and_execute(
     provider: Optional[MarketDataProvider] = None,
     db: Optional[TradingDatabase] = None,
     force_simulated: bool = False,
+    macro_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Scan all 42 curated assets across 5 markets and auto-execute qualified trades."""
+    """Scan all 42 curated assets across 5 markets and auto-execute cross-validated trades."""
     provider = provider or MarketDataProvider()
     db = db or TradingDatabase()
 
@@ -362,7 +363,13 @@ def run_auto_scan_and_execute(
     for inst in universe:
         raw_df, data_source = provider.get_ohlcv(inst.symbol, bars=200, force_simulated=force_simulated)
         df = compute_indicators(raw_df)
-        sig: QuantitativeSignal = evaluate_signal(inst, df, capital_vnd=capital_per_trade_vnd, idx=-1)
+        sig: QuantitativeSignal = evaluate_signal(
+            inst,
+            df,
+            capital_vnd=capital_per_trade_vnd,
+            idx=-1,
+            macro_context=macro_context,
+        )
         regime_counts[sig.regime.value] = regime_counts.get(sig.regime.value, 0) + 1
 
         snapshot = {
@@ -378,12 +385,19 @@ def run_auto_scan_and_execute(
             "confidence": sig.confidence,
             "composite_score": sig.composite_score,
             "entry_price": sig.entry_price,
+            "entry_zone_low": sig.entry_zone_low,
+            "entry_zone_high": sig.entry_zone_high,
             "stop_loss": sig.stop_loss,
             "take_profit_1": sig.take_profit_1,
             "take_profit_2": sig.take_profit_2,
             "risk_reward": sig.risk_reward,
             "suggested_qty": sig.suggested_qty,
             "margin_required_vnd": sig.margin_required_vnd,
+            "agreement_count": sig.agreement_count,
+            "total_pillars": sig.total_pillars,
+            "consensus_status": sig.consensus_status,
+            "veto_flags": sig.veto_flags,
+            "sub_scores": sig.sub_scores,
             "pe_ratio": inst.pe_ratio,
             "pb_ratio": inst.pb_ratio,
             "roe_pct": inst.roe_pct,
@@ -454,16 +468,17 @@ def run_auto_scan_and_execute(
                 pos["unrealized_pnl_vnd"] = round(unrealized, 0)
                 db.upsert_position(pos)
 
-        # 2. Auto-enter qualified new signals
+        # 2. Auto-enter ONLY cross-validated signals
         elif (
             len(open_positions) < max_open_positions
+            and sig.consensus_status == "VERIFIED_ENTRY"
             and sig.direction in ("LONG", "SHORT")
             and sig.confidence >= min_confidence
             and sig.risk_reward >= 1.8
             and sig.suggested_qty > 0
         ):
             fee_in, _ = _calc_fees_and_tax(inst.asset_class, sig.suggested_qty, sig.entry_price, is_exit=False)
-            rationale_str = " | ".join(sig.reasons[:3])
+            rationale_str = f"[Đồng thuận {sig.agreement_count}/{sig.total_pillars}] " + " | ".join(sig.reasons[:3])
             pos = {
                 "symbol": inst.symbol,
                 "asset_class": inst.asset_class.value,

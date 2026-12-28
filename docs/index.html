@@ -2,273 +2,564 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Vietstock Quant Cloud | Hệ thống Tự động Giao dịch 100% Trên Web</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#070c17" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="./manifest.json" />
+  <title>Vietstock Quant Pro — Hệ thống Tự động Giao dịch & Lọc Vĩ mô</title>
   <style>
     :root {
-      --bg: #0b111e; --panel: #121b2e; --panel-2: #18233a; --border: #253454;
-      --text: #e6edf7; --muted: #93a4c3; --green: #10b981; --red: #ef4444;
-      --amber: #f59e0b; --blue: #3b82f6; --cyan: #06b6d4;
+      --bg: #070c17;
+      --bg-grad: radial-gradient(circle at 12% -10%, rgba(56,189,248,0.14), transparent 38%),
+                 radial-gradient(circle at 88% 0%, rgba(16,185,129,0.12), transparent 35%),
+                 #070c17;
+      --panel: rgba(15, 23, 42, 0.86);
+      --panel-2: rgba(23, 35, 62, 0.92);
+      --border: rgba(148, 163, 184, 0.16);
+      --border-hi: rgba(56, 189, 248, 0.42);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --green: #10b981;
+      --red: #f43f5e;
+      --amber: #f59e0b;
+      --blue: #3b82f6;
+      --cyan: #22d3ee;
+      --purple: #a78bfa;
+      --radius: 14px;
+      --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; font-size: 14px; }
-    header { background: linear-gradient(90deg, #0e1729 0%, #15223c 100%); border-bottom: 1px solid var(--border); padding: 14px 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-    .brand h1 { font-size: 18px; font-weight: 700; color: #fff; }
-    .brand p { font-size: 12px; color: var(--muted); }
-    .header-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    .btn { border: 1px solid var(--border); background: var(--panel-2); color: var(--text); padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px; transition: 0.15s ease; }
-    .btn:hover { border-color: var(--blue); background: #1e2d4d; }
-    .btn-primary { background: var(--blue); border-color: var(--blue); color: #fff; }
-    .btn-green { background: #059669; border-color: #059669; color: #fff; }
-    .btn-sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
-    .btn-filter.active { background: var(--blue); border-color: var(--blue); color: #fff; }
-    nav.tabs { display: flex; gap: 6px; padding: 10px 24px; background: #0e1627; border-bottom: 1px solid var(--border); overflow-x: auto; }
-    .tab-btn { background: transparent; border: 1px solid transparent; color: var(--muted); padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; white-space: nowrap; }
-    .tab-btn.active { background: var(--panel-2); border-color: var(--border); color: #fff; }
-    main { padding: 20px 24px; max-width: 1480px; margin: 0 auto; }
-    .tab-pane { display: none; }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg-grad);
+      background-attachment: fixed;
+      color: var(--text);
+      line-height: 1.45;
+      font-size: 14px;
+      min-height: 100vh;
+    }
+    .num { font-variant-numeric: tabular-nums; }
+
+    /* ===== LOCK SCREEN (DEFAULT PASSWORD: 8385) ===== */
+    #lock-screen {
+      position: fixed; inset: 0; z-index: 9999;
+      background: radial-gradient(circle at 50% 10%, rgba(34,211,238,0.18), transparent 45%),
+                  linear-gradient(160deg, #060a14 0%, #0d172c 100%);
+      display: flex; align-items: center; justify-content: center; padding: 20px;
+    }
+    .lock-card {
+      width: 100%; max-width: 380px;
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(18px);
+      border: 1px solid rgba(56,189,248,0.28);
+      border-radius: 22px; padding: 28px 24px;
+      box-shadow: 0 24px 64px rgba(0,0,0,0.55);
+      text-align: center;
+    }
+    .lock-logo {
+      width: 56px; height: 56px; margin: 0 auto 12px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, #06b6d4, #10b981);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 26px; box-shadow: 0 8px 24px rgba(16,185,129,0.35);
+    }
+    .lock-card h2 { font-size: 19px; font-weight: 700; margin-bottom: 4px; }
+    .lock-card p { font-size: 12px; color: var(--muted); margin-bottom: 18px; }
+    .pin-input-wrap { position: relative; margin-bottom: 12px; }
+    #pin-input {
+      width: 100%; padding: 13px 44px 13px 16px; text-align: center;
+      font-size: 20px; letter-spacing: 6px; font-weight: 700;
+      border-radius: 12px; border: 1px solid var(--border);
+      background: rgba(7,12,23,0.9); color: #fff; outline: none;
+    }
+    #pin-input:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(34,211,238,0.18); }
+    .toggle-pw {
+      position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
+      background: none; border: none; color: var(--muted); cursor: pointer; font-size: 16px;
+    }
+    .pin-pad {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin: 14px 0 12px;
+    }
+    .pad-key {
+      height: 52px; border-radius: 12px; border: 1px solid var(--border);
+      background: rgba(30, 41, 59, 0.72); color: #fff;
+      font-size: 19px; font-weight: 700; cursor: pointer; transition: 0.12s;
+    }
+    .pad-key:hover { background: rgba(51, 65, 85, 0.9); border-color: var(--cyan); }
+    .pad-key:active { transform: scale(0.95); }
+    .pad-key.key-go { background: linear-gradient(135deg, #0ea5e9, #10b981); border: none; font-size: 15px; }
+    .lock-err { color: var(--red); font-size: 12px; min-height: 18px; margin-bottom: 6px; font-weight: 600; }
+    .lock-opts { display: flex; justify-content: center; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+
+    /* ===== MAIN APP SHELL ===== */
+    #app-shell { display: none; padding-bottom: 32px; }
+    header {
+      position: sticky; top: 0; z-index: 40;
+      background: rgba(9, 14, 26, 0.88);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .brand { display: flex; align-items: center; gap: 11px; }
+    .brand-icon {
+      width: 38px; height: 38px; border-radius: 11px; flex-shrink: 0;
+      background: linear-gradient(135deg, #06b6d4, #10b981);
+      display: flex; align-items: center; justify-content: center; font-size: 19px;
+    }
+    .brand h1 { font-size: 16px; font-weight: 800; letter-spacing: 0.2px; }
+    .brand p { font-size: 11px; color: var(--muted); }
+    .header-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+    .btn {
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+      padding: 8px 13px; border-radius: 10px; cursor: pointer; font-weight: 600;
+      font-size: 12.5px; transition: 0.16s ease; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn:hover { border-color: var(--cyan); background: rgba(30, 48, 82, 0.96); }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary { background: linear-gradient(135deg, #2563eb, #0ea5e9); border: none; color: #fff; }
+    .btn-green { background: linear-gradient(135deg, #059669, #10b981); border: none; color: #fff; }
+    .btn-sm { padding: 5px 10px; font-size: 11.5px; border-radius: 8px; }
+    .btn-filter.active { background: linear-gradient(135deg, #2563eb, #0ea5e9); border-color: transparent; color: #fff; }
+
+    .status-pill {
+      font-size: 11.5px; padding: 4px 10px; border-radius: 999px; font-weight: 600;
+      background: rgba(34,211,238,0.12); color: #67e8f9; border: 1px solid rgba(34,211,238,0.28);
+    }
+    .status-pill.warn-pill { background: rgba(245,158,11,0.14); color: #fcd34d; border-color: rgba(245,158,11,0.35); }
+    .status-pill.danger-pill { background: rgba(244,63,94,0.16); color: #fda4af; border-color: rgba(244,63,94,0.38); }
+    .status-pill.ok-pill { background: rgba(16,185,129,0.15); color: #6ee7b7; border-color: rgba(16,185,129,0.35); }
+
+    /* Desktop Tabs */
+    nav.tabs {
+      display: flex; gap: 6px; padding: 10px 20px;
+      background: rgba(9, 14, 26, 0.6); border-bottom: 1px solid var(--border);
+      overflow-x: auto;
+    }
+    .tab-btn {
+      background: transparent; border: 1px solid transparent; color: var(--muted);
+      padding: 8px 14px; border-radius: 10px; cursor: pointer; font-weight: 600;
+      font-size: 13px; white-space: nowrap; transition: 0.15s;
+    }
+    .tab-btn:hover { color: #fff; background: rgba(255,255,255,0.04); }
+    .tab-btn.active { background: var(--panel-2); border-color: var(--border-hi); color: #fff; }
+
+    /* Mobile Bottom Navigation */
+    nav.mobile-nav {
+      display: none;
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 50;
+      background: rgba(9, 14, 26, 0.96);
+      backdrop-filter: blur(18px);
+      border-top: 1px solid var(--border);
+      padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+      grid-template-columns: repeat(5, 1fr);
+    }
+    .m-tab {
+      background: none; border: none; color: var(--muted);
+      display: flex; flex-direction: column; align-items: center; gap: 2px;
+      font-size: 10px; font-weight: 600; padding: 5px 2px; border-radius: 10px; cursor: pointer;
+    }
+    .m-tab .m-ic { font-size: 18px; line-height: 1.1; }
+    .m-tab.active { color: var(--cyan); background: rgba(34,211,238,0.1); }
+
+    main { padding: 16px 20px; max-width: 1480px; margin: 0 auto; }
+    .tab-pane { display: none; animation: fadeIn 0.2s ease; }
     .tab-pane.active { display: block; }
-    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 18px; }
-    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
-    .card-clickable { cursor: pointer; transition: 0.15s ease; }
-    .card-clickable:hover { border-color: var(--cyan); background: var(--panel-2); }
-    .kpi-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-    .kpi-val { font-size: 20px; font-weight: 700; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px; margin-bottom: 16px;
+    }
+    .card {
+      background: var(--panel); backdrop-filter: blur(12px);
+      border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 15px; margin-bottom: 14px; box-shadow: var(--shadow);
+    }
+    .card-clickable { cursor: pointer; transition: 0.16s ease; }
+    .card-clickable:hover { border-color: var(--border-hi); transform: translateY(-1px); }
+    .kpi-label { font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
+    .kpi-val { font-size: 19px; font-weight: 800; }
+    .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
     .pos { color: var(--green); } .neg { color: var(--red); } .warn { color: var(--amber); } .info { color: var(--cyan); }
-    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+
+    .badge { display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
     .b-value { background: rgba(59,130,246,0.18); color: #93c5fd; }
     .b-swing { background: rgba(245,158,11,0.18); color: #fcd34d; }
     .b-profit { background: rgba(16,185,129,0.18); color: #6ee7b7; }
-    .b-buy { background: rgba(16,185,129,0.22); color: #34d399; }
-    .b-sell { background: rgba(239,68,68,0.22); color: #fca5a5; }
-    .b-hold { background: rgba(148,163,184,0.18); color: #cbd5e1; }
-    .controls-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 14px; }
+    .b-buy { background: rgba(16,185,129,0.22); color: #34d399; border: 1px solid rgba(16,185,129,0.35); }
+    .b-sell { background: rgba(244,63,94,0.22); color: #fda4af; border: 1px solid rgba(244,63,94,0.35); }
+    .b-hold { background: rgba(148,163,184,0.16); color: #cbd5e1; }
+    .b-veto { background: rgba(245,158,11,0.20); color: #fde68a; border: 1px solid rgba(245,158,11,0.35); }
+    .b-block { background: rgba(244,63,94,0.24); color: #fecdd3; border: 1px solid rgba(244,63,94,0.45); }
+
+    .controls-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 12px; }
     .field { display: flex; flex-direction: column; gap: 4px; }
-    .field label { font-size: 12px; color: var(--muted); }
-    input, select { background: #0b111e; border: 1px solid var(--border); color: #fff; padding: 8px 10px; border-radius: 7px; font-size: 13px; }
+    .field label { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+    input, select {
+      background: rgba(7,12,23,0.92); border: 1px solid var(--border); color: #fff;
+      padding: 8px 11px; border-radius: 9px; font-size: 13px; outline: none;
+    }
+    input:focus, select:focus { border-color: var(--cyan); }
+
+    /* Desktop Table vs Mobile Cards */
+    .table-wrap { overflow-x: auto; max-height: 540px; overflow-y: auto; border-radius: 10px; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-weight: 600; font-size: 12px; background: #10192b; position: sticky; top: 0; }
-    .table-wrap { overflow-x: auto; max-height: 540px; overflow-y: auto; }
-    .grid-2 { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
-    @media (max-width: 980px) { .grid-2 { grid-template-columns: 1fr; } }
-    .chart-box { width: 100%; height: 240px; background: #0a101d; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
-    .status-pill { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: rgba(6,182,212,0.16); color: #67e8f9; border: 1px solid rgba(6,182,212,0.35); }
+    th, td { padding: 10px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 11.5px; background: rgba(11,18,34,0.95); position: sticky; top: 0; z-index: 2; }
+    tr:hover td { background: rgba(255,255,255,0.025); }
+
+    .cards-mobile { display: none; gap: 10px; flex-direction: column; }
+    .asset-card {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .asset-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .asset-card-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: 11.5px; background: rgba(7,12,23,0.5); padding: 8px; border-radius: 9px; }
+
+    .grid-2 { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; }
+    .chart-box { width: 100%; height: 230px; background: rgba(7,12,23,0.75); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+
+    /* Score Bars */
+    .bar-row { display: grid; grid-template-columns: 135px 1fr 48px; align-items: center; gap: 8px; margin-bottom: 7px; font-size: 12px; }
+    .bar-track { height: 9px; background: rgba(148,163,184,0.16); border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; transition: width 0.35s ease; }
+
+    .macro-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .macro-tile { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+    .news-item {
+      padding: 10px 12px; border-radius: 10px; background: var(--panel-2);
+      border: 1px solid var(--border); margin-bottom: 8px; display: flex; flex-direction: column; gap: 4px;
+    }
+    .news-item a { color: #e2e8f0; text-decoration: none; font-weight: 600; font-size: 13px; }
+    .news-item a:hover { color: var(--cyan); }
+
+    @media (max-width: 960px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 768px) {
+      header { padding: 10px 12px; }
+      .brand h1 { font-size: 14px; }
+      .brand p { display: none; }
+      .header-actions { width: 100%; justify-content: space-between; gap: 6px; }
+      .header-actions .status-pill { font-size: 10.5px; padding: 3px 8px; }
+      nav.tabs { display: none; }
+      nav.mobile-nav { display: grid; }
+      main { padding: 12px 10px calc(76px + env(safe-area-inset-bottom)); }
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+      .kpi-val { font-size: 15px; }
+      .card { padding: 12px; }
+      .desktop-table { display: none; }
+      .cards-mobile { display: flex; }
+      .bar-row { grid-template-columns: 108px 1fr 42px; font-size: 11px; }
+    }
   </style>
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <h1>VIETSTOCK QUANT CLOUD — 100% Web Terminal (Không phụ thuộc máy tính)</h1>
-      <p>GitHub Pages + GitHub Actions Cloud Cron | Chứng khoán VN (10 Ngành × 3 Tiêu chí) · Phái sinh · Forex · Crypto · Hàng hóa</p>
+  <!-- ===== LOCK SCREEN ===== -->
+  <div id="lock-screen">
+    <div class="lock-card">
+      <div class="lock-logo">📈</div>
+      <h2>Vietstock Quant Pro</h2>
+      <p>Nhập mật khẩu truy cập hệ thống giao dịch tự động</p>
+      <div class="pin-input-wrap">
+        <input id="pin-input" type="password" inputmode="numeric" maxlength="16" placeholder="••••" autocomplete="off" />
+        <button class="toggle-pw" id="btn-toggle-pw" type="button" title="Hiện/Ẩn mật khẩu">👁</button>
+      </div>
+      <div class="lock-err" id="lock-error"></div>
+      <div class="pin-pad" id="pin-pad">
+        <button type="button" class="pad-key" data-key="1">1</button>
+        <button type="button" class="pad-key" data-key="2">2</button>
+        <button type="button" class="pad-key" data-key="3">3</button>
+        <button type="button" class="pad-key" data-key="4">4</button>
+        <button type="button" class="pad-key" data-key="5">5</button>
+        <button type="button" class="pad-key" data-key="6">6</button>
+        <button type="button" class="pad-key" data-key="7">7</button>
+        <button type="button" class="pad-key" data-key="8">8</button>
+        <button type="button" class="pad-key" data-key="9">9</button>
+        <button type="button" class="pad-key" data-key="C">⌫</button>
+        <button type="button" class="pad-key" data-key="0">0</button>
+        <button type="button" class="pad-key key-go" data-key="OK">Mở</button>
+      </div>
+      <label class="lock-opts">
+        <input type="checkbox" id="remember-login" /> Nhớ đăng nhập trên thiết bị này
+      </label>
     </div>
-    <div class="header-actions">
-      <span id="cloud-sync-pill" class="status-pill">Cloud Sync: Đang tải...</span>
-      <span id="regime-pill" class="status-pill">Chế độ: ...</span>
-      <button class="btn btn-green" id="btn-autoscan">⚡ Quét & Tự động Khớp lệnh Ngay</button>
-    </div>
-  </header>
+  </div>
 
-  <nav class="tabs">
-    <button class="tab-btn active" data-tab="watchlist">1. Cổ phiếu VN (30 Mã / 10 Ngành)</button>
-    <button class="tab-btn" data-tab="global">2. Phái sinh · Forex · Crypto · Hàng hóa (12 Mã)</button>
-    <button class="tab-btn" data-tab="sim100m">3. Mô phỏng Giao dịch Vốn 100 Triệu</button>
-    <button class="tab-btn" data-tab="autologs">4. Lệnh Tự động & Lưu trữ</button>
-    <button class="tab-btn" data-tab="crises">5. Lịch sử Khủng hoảng & Phòng thủ</button>
-    <button class="tab-btn" data-tab="methods">6. 6 Phương pháp Định lượng</button>
-  </nav>
-
-  <main>
-    <div class="kpi-grid" id="overview-kpis"></div>
-
-    <!-- TAB 1: VN EQUITIES -->
-    <section id="tab-watchlist" class="tab-pane active">
-      <div class="card">
-        <div class="controls-row" style="justify-content: space-between;">
-          <div>
-            <h2 style="font-size:16px;">Danh mục 30 Mã Cổ phiếu Tiềm năng Việt Nam (10 Ngành × 3 Mã)</h2>
-            <p style="font-size:12px; color:var(--muted);">Đứng đầu Đầu tư Giá trị · Đứng đầu Lướt sóng · Dẫn đầu Lợi nhuận (Bấm "Mô phỏng 100Tr" chạy trực tiếp trên trình duyệt)</p>
-          </div>
-          <div class="controls-row" style="margin-bottom:0;">
-            <div class="field">
-              <label>Lọc ngành</label>
-              <select id="sector-filter"><option value="ALL">Tất cả 10 ngành</option></select>
-            </div>
-            <div class="field">
-              <label>Lọc nhóm tiêu chí</label>
-              <select id="cat-filter">
-                <option value="ALL">Tất cả</option>
-                <option value="Đầu tư giá trị">Đầu tư giá trị</option>
-                <option value="Lướt sóng">Lướt sóng</option>
-                <option value="Dẫn đầu lợi nhuận">Dẫn đầu lợi nhuận</option>
-              </select>
-            </div>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Ngành</th><th>Mã</th><th>Tiêu chí dẫn đầu</th><th>Giá / Tín hiệu</th>
-                <th>P/E</th><th>P/B</th><th>ROE (%)</th><th>Điểm vào / SL / TP1</th><th>Hành động</th>
-              </tr>
-            </thead>
-            <tbody id="vn-watchlist-body"></tbody>
-          </table>
+  <!-- ===== MAIN APP SHELL ===== -->
+  <div id="app-shell">
+    <header>
+      <div class="brand">
+        <div class="brand-icon">📊</div>
+        <div>
+          <h1>VIETSTOCK QUANT PRO</h1>
+          <p>Rà soát chéo 5 trụ cột · Lọc Vĩ mô & Địa chính trị · Tối ưu Mobile & Tự dọn Cache</p>
         </div>
       </div>
-    </section>
-
-    <!-- TAB 2: GLOBAL MULTI-ASSET (PS / FX / CRYPTO / COMMODITY) -->
-    <section id="tab-global" class="tab-pane">
-      <div class="card">
-        <div class="controls-row" style="justify-content: space-between;">
-          <div>
-            <h2 style="font-size:16px;">Danh sách Đa tài sản: Phái sinh (PS) · Ngoại hối (FX) · Tiền điện tử (Crypto) · Hàng hóa (HH)</h2>
-            <p style="font-size:12px; color:var(--muted);">Hỗ trợ giao dịch 2 chiều Long/Short, quản trị ký quỹ và ATR Stop tự động</p>
-          </div>
-          <div style="display:flex; gap:6px; flex-wrap:wrap;" id="global-filter-bar">
-            <button class="btn btn-sm btn-filter active" data-asset="ALL">Tất cả (12)</button>
-            <button class="btn btn-sm btn-filter" data-asset="VN_DERIVATIVE">Phái sinh VN30F (2)</button>
-            <button class="btn btn-sm btn-filter" data-asset="FOREX">Ngoại hối FX (4)</button>
-            <button class="btn btn-sm btn-filter" data-asset="CRYPTO">Crypto (3)</button>
-            <button class="btn btn-sm btn-filter" data-asset="COMMODITY">Hàng hóa (3)</button>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Nhóm tài sản</th><th>Mã</th><th>Tên tài sản & Đặc điểm</th><th>Giá hiện tại</th>
-                <th>Tín hiệu</th><th>Điểm vào / SL / TP1</th><th>R:R</th><th>Hành động</th>
-              </tr>
-            </thead>
-            <tbody id="global-universe-body"></tbody>
-          </table>
-        </div>
+      <div class="header-actions">
+        <span id="macro-pill" class="status-pill">Vĩ mô: ...</span>
+        <span id="cache-pill" class="status-pill">Cache: 0 KB</span>
+        <button class="btn btn-sm" id="btn-clean-cache" title="Xóa bộ nhớ đệm và giải phóng RAM">🧹 Dọn Cache</button>
+        <button class="btn btn-green btn-sm" id="btn-autoscan">⚡ Quét & Khớp</button>
+        <button class="btn btn-sm" id="btn-lock" title="Khóa hệ thống">🔒 Khóa</button>
       </div>
-    </section>
+    </header>
 
-    <!-- TAB 3: 100M SIMULATOR -->
-    <section id="tab-sim100m" class="tab-pane">
-      <div class="card">
-        <h2 style="font-size:16px; margin-bottom:10px;">Mô phỏng Giao dịch Tự động Vốn 100.000.000 VNĐ (Chạy 100% trên Trình duyệt)</h2>
-        <div class="controls-row">
-          <div class="field">
-            <label>Mã giao dịch (VN, VN30F1M, EURUSD, BTCUSDT, XAUUSD...)</label>
-            <input id="sim-symbol" value="HPG" style="min-width:240px;" />
-          </div>
-          <div class="field">
-            <label>Nguồn vốn (VNĐ)</label>
-            <input id="sim-capital" type="number" value="100000000" step="10000000" />
-          </div>
-          <div class="field">
-            <label>Chu kỳ mô phỏng</label>
-            <select id="sim-bars">
-              <option value="150">150 phiên (~7 tháng)</option>
-              <option value="240" selected>240 phiên (~1 năm)</option>
-              <option value="360">360 phiên (~1.5 năm)</option>
-            </select>
-          </div>
-          <button class="btn btn-primary" id="btn-run-sim">▶ Chạy Mô phỏng 100 Triệu</button>
-        </div>
-      </div>
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="watchlist">1. Cổ phiếu VN (30)</button>
+      <button class="tab-btn" data-tab="global">2. PS · FX · Crypto · HH (12)</button>
+      <button class="tab-btn" data-tab="sim100m">3. Mô phỏng 100 Triệu</button>
+      <button class="tab-btn" data-tab="macro">4. Vĩ mô & Khủng hoảng</button>
+      <button class="tab-btn" data-tab="autologs">5. Lệnh Tự động & Lưu trữ</button>
+      <button class="tab-btn" data-tab="settings">6. Phương pháp & Cài đặt</button>
+    </nav>
 
-      <div id="sim-output" style="display:none;">
-        <div class="kpi-grid" id="sim-kpis"></div>
-        <div class="grid-2">
-          <div class="card">
-            <h3 style="font-size:15px; margin-bottom:8px;">Đường tăng trưởng Vốn (Equity Curve — VNĐ)</h3>
-            <div class="chart-box" id="equity-chart"></div>
-          </div>
-          <div class="card" id="sim-signal-card"></div>
-        </div>
+    <main>
+      <div class="kpi-grid" id="overview-kpis"></div>
+
+      <!-- TAB 1: VN STOCKS -->
+      <section id="tab-watchlist" class="tab-pane active">
         <div class="card">
-          <h3 style="font-size:15px; margin-bottom:8px;">Nhật ký Lệnh Đã Khớp</h3>
-          <div class="table-wrap">
+          <div class="controls-row" style="justify-content: space-between;">
+            <div>
+              <h2 style="font-size:15.5px;">30 Mã Cổ phiếu Tiềm năng VN (10 Ngành × 3 Tiêu chí)</h2>
+              <p style="font-size:11.5px; color:var(--muted);">Hiển thị điểm đồng thuận rà soát chéo (X/5) và chỉ kích hoạt khi không có xung đột</p>
+            </div>
+            <div class="controls-row" style="margin-bottom:0;">
+              <div class="field">
+                <label>Tìm mã</label>
+                <input id="vn-search" placeholder="VD: HPG, FPT..." style="width:125px;" />
+              </div>
+              <div class="field">
+                <label>Ngành</label>
+                <select id="sector-filter"><option value="ALL">Tất cả 10 ngành</option></select>
+              </div>
+              <div class="field">
+                <label>Tiêu chí</label>
+                <select id="cat-filter">
+                  <option value="ALL">Tất cả</option>
+                  <option value="Đầu tư giá trị">Đầu tư giá trị</option>
+                  <option value="Lướt sóng">Lướt sóng</option>
+                  <option value="Dẫn đầu lợi nhuận">Dẫn đầu lợi nhuận</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="table-wrap desktop-table">
             <table>
               <thead>
                 <tr>
-                  <th>Chiều</th><th>Ngày vào</th><th>Giá vào</th><th>Ngày ra</th><th>Giá ra</th>
-                  <th>KL</th><th>Phí + Thuế</th><th>Lãi/Lỗ Ròng (VNĐ)</th><th>Lý do</th>
+                  <th>Ngành</th><th>Mã</th><th>Nhóm & Tên</th><th>Giá & Tín hiệu</th>
+                  <th>Rà soát chéo</th><th>P/E · P/B · ROE</th><th>Vùng vào / SL / TP1</th><th></th>
                 </tr>
               </thead>
-              <tbody id="sim-trades-body"></tbody>
+              <tbody id="vn-watchlist-body"></tbody>
+            </table>
+          </div>
+          <div class="cards-mobile" id="vn-watchlist-cards"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: GLOBAL MULTI-ASSET -->
+      <section id="tab-global" class="tab-pane">
+        <div class="card">
+          <div class="controls-row" style="justify-content: space-between;">
+            <div>
+              <h2 style="font-size:15.5px;">Đa tài sản Toàn cầu: Phái sinh · Forex · Crypto · Hàng hóa</h2>
+              <p style="font-size:11.5px; color:var(--muted);">2 chiều Long/Short, chặn lỗ cấu trúc + ATR và đồng thuận chéo X/4 trụ cột</p>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;" id="global-filter-bar">
+              <button class="btn btn-sm btn-filter active" data-asset="ALL">Tất cả (12)</button>
+              <button class="btn btn-sm btn-filter" data-asset="VN_DERIVATIVE">PS VN30F (2)</button>
+              <button class="btn btn-sm btn-filter" data-asset="FOREX">FX (4)</button>
+              <button class="btn btn-sm btn-filter" data-asset="CRYPTO">Crypto (3)</button>
+              <button class="btn btn-sm btn-filter" data-asset="COMMODITY">Hàng hóa (3)</button>
+            </div>
+          </div>
+          <div class="table-wrap desktop-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nhóm</th><th>Mã</th><th>Tên tài sản</th><th>Giá</th>
+                  <th>Tín hiệu</th><th>Rà soát chéo</th><th>Vùng vào / SL / TP1</th><th></th>
+                </tr>
+              </thead>
+              <tbody id="global-universe-body"></tbody>
+            </table>
+          </div>
+          <div class="cards-mobile" id="global-universe-cards"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: 100M SIMULATOR -->
+      <section id="tab-sim100m" class="tab-pane">
+        <div class="card">
+          <h2 style="font-size:15.5px; margin-bottom:10px;">Mô phỏng Giao dịch Tự động Vốn 100.000.000 VNĐ</h2>
+          <div class="controls-row">
+            <div class="field">
+              <label>Mã giao dịch</label>
+              <input id="sim-symbol" value="HPG" placeholder="HPG, FPT, VN30F1M, BTCUSDT..." style="min-width:160px;" />
+            </div>
+            <div class="field">
+              <label>Nguồn vốn (VNĐ)</label>
+              <input id="sim-capital" type="number" value="100000000" step="10000000" style="width:145px;" />
+            </div>
+            <div class="field">
+              <label>Chu kỳ</label>
+              <select id="sim-bars">
+                <option value="150">150 phiên</option>
+                <option value="240" selected>240 phiên</option>
+                <option value="360">360 phiên</option>
+              </select>
+            </div>
+            <button class="btn btn-primary" id="btn-run-sim">▶ Chạy Mô phỏng</button>
+          </div>
+        </div>
+
+        <div id="sim-output" style="display:none;">
+          <div class="kpi-grid" id="sim-kpis"></div>
+          <div class="grid-2">
+            <div class="card">
+              <h3 style="font-size:14.5px; margin-bottom:8px;">Đường Tăng trưởng Vốn (Equity Curve)</h3>
+              <div class="chart-box" id="equity-chart"></div>
+            </div>
+            <div class="card" id="sim-signal-card"></div>
+          </div>
+          <div class="card">
+            <h3 style="font-size:14.5px; margin-bottom:8px;">Nhật ký Lệnh Đã Khớp (Chỉ vào khi đạt Rà soát chéo)</h3>
+            <div class="table-wrap desktop-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Chiều</th><th>Vào</th><th>Giá vào</th><th>Ra</th><th>Giá ra</th>
+                    <th>KL</th><th>Phí+Thuế</th><th>PnL Ròng</th><th>Lý do</th>
+                  </tr>
+                </thead>
+                <tbody id="sim-trades-body"></tbody>
+              </table>
+            </div>
+            <div class="cards-mobile" id="sim-trades-cards"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: MACRO, GEOPOLITICS & CRISIS RADAR -->
+      <section id="tab-macro" class="tab-pane">
+        <div class="grid-2">
+          <div class="card" id="macro-gauge-card"></div>
+          <div class="card" id="macro-directives-card"></div>
+        </div>
+        <div class="card">
+          <h3 style="font-size:15px; margin-bottom:10px;">Chỉ báo Kinh tế Vĩ mô Toàn cầu</h3>
+          <div class="macro-grid" id="macro-indicators-grid"></div>
+        </div>
+        <div class="card">
+          <h3 style="font-size:15px; margin-bottom:10px;">Tin tức Vĩ mô & Địa chính trị (RSS Lọc Rủi ro Song ngữ)</h3>
+          <div id="macro-news-list"></div>
+        </div>
+        <div class="card">
+          <h3 style="font-size:15px; margin-bottom:10px;">Bộ nhớ Khủng hoảng Lịch sử (1929–2022)</h3>
+          <div id="crises-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px;"></div>
+        </div>
+      </section>
+
+      <!-- TAB 5: AUTO LOGS & STORAGE -->
+      <section id="tab-autologs" class="tab-pane">
+        <div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <h2 style="font-size:15.5px;">Kho Dữ liệu Lưu trữ & Đồng bộ Cloud</h2>
+            <p style="font-size:11.5px; color:var(--muted);" id="cloud-sync-info">Tự động dọn bộ nhớ đệm để mượt trên điện thoại</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-sm" id="btn-sync-cloud">🔄 Nạp Cloud</button>
+            <button class="btn btn-sm" id="btn-export-orders">⬇ CSV Lệnh</button>
+            <button class="btn btn-sm" id="btn-export-positions">⬇ CSV Vị thế</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 style="font-size:14.5px; margin-bottom:8px;">Vị thế Tự động Đang Mở / Đã Đóng</h3>
+          <div class="table-wrap desktop-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>TT</th><th>Mã</th><th>Nhóm</th><th>Chiều</th><th>KL</th>
+                  <th>Vào</th><th>Hiện tại</th><th>SL / TP1</th><th>PnL (VNĐ)</th><th>Tin cậy</th><th>Lý do</th>
+                </tr>
+              </thead>
+              <tbody id="positions-body"></tbody>
+            </table>
+          </div>
+          <div class="cards-mobile" id="positions-cards"></div>
+        </div>
+
+        <div class="card">
+          <h3 style="font-size:14.5px; margin-bottom:8px;">Sổ Lệnh Tự động Thực thi</h3>
+          <div class="table-wrap desktop-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Thời gian</th><th>Mã</th><th>Loại</th><th>Chiều</th><th>KL</th>
+                  <th>Giá</th><th>Phí+Thuế</th><th>PnL</th><th>Nguồn</th><th>Lý do</th>
+                </tr>
+              </thead>
+              <tbody id="orders-body"></tbody>
+            </table>
+          </div>
+          <div class="cards-mobile" id="orders-cards"></div>
+        </div>
+      </section>
+
+      <!-- TAB 6: METHODS & SETTINGS -->
+      <section id="tab-settings" class="tab-pane">
+        <div class="grid-2">
+          <div class="card">
+            <h3 style="font-size:15px; margin-bottom:10px;">Đổi Mật khẩu Đăng nhập</h3>
+            <p style="font-size:12px; color:var(--muted); margin-bottom:10px;">Mật khẩu mặc định: <strong>8385</strong>. Mật khẩu mới được lưu dưới dạng mã băm SHA-256 trên thiết bị này.</p>
+            <div class="controls-row">
+              <div class="field"><label>Mật khẩu cũ</label><input id="pw-old" type="password" inputmode="numeric" style="width:130px;" /></div>
+              <div class="field"><label>Mật khẩu mới</label><input id="pw-new" type="password" inputmode="numeric" style="width:130px;" /></div>
+              <button class="btn btn-primary btn-sm" id="btn-change-pw">Lưu mật khẩu</button>
+            </div>
+            <div id="pw-change-msg" style="font-size:12px; min-height:18px;"></div>
+          </div>
+
+          <div class="card">
+            <h3 style="font-size:15px; margin-bottom:10px;">Tối ưu Bộ nhớ Đệm (Auto Cache Cleaner)</h3>
+            <p id="cache-detail" style="font-size:12px; color:var(--muted); margin-bottom:10px;">Đang kiểm tra dung lượng...</p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-sm" id="btn-clean-cache-2">🧹 Dọn RAM & Cache ngay</button>
+              <button class="btn btn-sm" id="btn-reset-pw">↩ Khôi phục mật khẩu mặc định</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 style="font-size:15px; margin-bottom:10px;">6 Phương pháp Định lượng & Cơ chế Rà soát Chéo 5 Trụ cột</h3>
+          <div id="methods-list" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:10px; margin-bottom:14px;"></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Tài sản</th><th>Bước lô</th><th>Ký quỹ</th><th>T+</th><th>Short</th><th>Phí & Thuế</th></tr></thead>
+              <tbody id="specs-body"></tbody>
             </table>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </main>
 
-    <!-- TAB 4: AUTO LOGS -->
-    <section id="tab-autologs" class="tab-pane">
-      <div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-        <div>
-          <h2 style="font-size:16px;">Kho Dữ liệu Lưu trữ (GitHub Cloud + Trình duyệt LocalStorage)</h2>
-          <p style="font-size:12px; color:var(--muted);">Tự động đồng bộ từ GitHub Actions Cron và lưu trực tiếp trên trình duyệt của bạn, tải CSV mọi lúc.</p>
-        </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="btn btn-sm" id="btn-sync-cloud">🔄 Nạp lại từ GitHub Cloud</button>
-          <button class="btn btn-sm" id="btn-export-orders">⬇ Tải CSV Lệnh Tự động</button>
-          <button class="btn btn-sm" id="btn-export-positions">⬇ Tải CSV Vị thế</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <h3 style="font-size:15px; margin-bottom:8px;">Vị thế Tự động Đang Mở / Đã Đóng</h3>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Trạng thái</th><th>Mã</th><th>Nhóm</th><th>Chiều</th><th>KL</th>
-                <th>Giá vào</th><th>Hiện tại</th><th>SL / TP1</th><th>Lãi/Lỗ (VNĐ)</th><th>Tin cậy</th><th>Lý do</th>
-              </tr>
-            </thead>
-            <tbody id="positions-body"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="card">
-        <h3 style="font-size:15px; margin-bottom:8px;">Sổ Lệnh Tự động Thực thi</h3>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Thời gian</th><th>Mã</th><th>Loại</th><th>Chiều</th><th>KL</th>
-                <th>Giá</th><th>Phí+Thuế</th><th>PnL (VNĐ)</th><th>Nguồn</th><th>Lý do</th>
-              </tr>
-            </thead>
-            <tbody id="orders-body"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 5: CRISES -->
-    <section id="tab-crises" class="tab-pane">
-      <div class="card">
-        <h2 style="font-size:16px; margin-bottom:10px;">Bộ nhớ Khủng hoảng Tài chính Lịch sử (1929–2022)</h2>
-        <div id="crises-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:14px;"></div>
-      </div>
-    </section>
-
-    <!-- TAB 6: METHODS -->
-    <section id="tab-methods" class="tab-pane">
-      <div class="card">
-        <h2 style="font-size:16px; margin-bottom:10px;">6 Phương pháp Khoa học Toàn cầu & Vi cấu trúc 5 Thị trường</h2>
-        <div id="methods-list" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:14px; margin-bottom:16px;"></div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>Tài sản</th><th>Bước lô</th><th>Ký quỹ</th><th>Thanh toán</th><th>Bán khống</th><th>Phí & Thuế</th></tr>
-            </thead>
-            <tbody id="specs-body"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-  </main>
+    <!-- MOBILE BOTTOM NAVIGATION -->
+    <nav class="mobile-nav">
+      <button class="m-tab active" data-tab="watchlist"><span class="m-ic">📈</span><span>VN (30)</span></button>
+      <button class="m-tab" data-tab="global"><span class="m-ic">🌐</span><span>Đa TS</span></button>
+      <button class="m-tab" data-tab="sim100m"><span class="m-ic">🎯</span><span>100Tr</span></button>
+      <button class="m-tab" data-tab="macro"><span class="m-ic">🛡</span><span>Vĩ mô</span></button>
+      <button class="m-tab" data-tab="autologs"><span class="m-ic">📋</span><span>Lệnh</span></button>
+    </nav>
+  </div>
 
   <script type="module" src="./js/app.js"></script>
 </body>
