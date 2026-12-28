@@ -623,6 +623,95 @@ function renderMacroTab() {
         </div>
       `).join("")
     : '<p style="font-size:12px; color:var(--muted);">Chế độ ngoại tuyến — chưa có tin tức RSS trực tuyến. Hệ thống không tự tạo tin giả.</p>';
+
+  // FRED interactive mini sparklines
+  const fredEntries = Object.values(m.fred_data || {});
+  const fredGrid = document.getElementById("fred-charts-grid");
+  if (fredGrid) {
+    fredGrid.innerHTML = fredEntries.length
+      ? fredEntries.map((f) => {
+          const hist = f.history || [];
+          const mn = Math.min(...hist), mx = Math.max(...hist);
+          const sp = Math.max(mx - mn, 0.01);
+          const pts = hist.map((v, idx) => {
+            const x = (idx / Math.max(hist.length - 1, 1)) * 160;
+            const y = 40 - ((v - mn) / sp) * 34;
+            return `${x.toFixed(1)},${y.toFixed(1)}`;
+          }).join(" ");
+          const stroke = (f.id === "T10Y2Y" && f.value < 0) || (f.id === "BAMLH0A0HYM2" && f.value >= 4.5) ? "#f43f5e" : "#22d3ee";
+          return `
+            <div class="macro-tile">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <strong style="font-size:12px;">${f.id}</strong>
+                <a href="${f.url}" target="_blank" rel="noopener noreferrer" style="font-size:10.5px; color:#67e8f9;">FRED ↗</a>
+              </div>
+              <div style="font-size:11px; color:var(--muted); margin:2px 0;">${f.name}</div>
+              <div style="font-size:18px; font-weight:800;" class="num">${f.value}${f.unit} <small style="font-size:10px; color:var(--muted);">(${f.date})</small></div>
+              <svg viewBox="0 0 160 44" style="width:100%; height:44px; margin-top:4px;">
+                <polyline fill="none" stroke="${stroke}" stroke-width="2" points="${pts}" />
+              </svg>
+              <div style="font-size:10.5px; color:var(--muted);">${f.desc}</div>
+            </div>
+          `;
+        }).join("")
+      : '<p style="font-size:12px; color:var(--muted);">Chờ đồng bộ số liệu FRED trực tuyến từ GitHub Actions.</p>';
+  }
+
+  // World Bank Vietnam & Global benchmarks
+  const wbEntries = Object.values(m.worldbank_data || {});
+  const wbGrid = document.getElementById("worldbank-grid");
+  if (wbGrid) {
+    wbGrid.innerHTML = wbEntries.map((w) => `
+      <div class="macro-tile">
+        <div style="font-size:11px; color:var(--muted);">World Bank · Năm ${w.year}</div>
+        <div style="font-size:12px; font-weight:600; margin:2px 0;">${w.name}</div>
+        <div style="font-size:18px; font-weight:800;" class="num info">${w.value}${w.unit}</div>
+      </div>
+    `).join("");
+  }
+
+  // Curated Reference Portals
+  const portals = m.reference_portals || {
+    global_original: [
+      { name: "Trading Economics", url: "https://tradingeconomics.com/calendar", desc: "Lịch kinh tế CPI, GDP, lãi suất, PMI gần 200 quốc gia" },
+      { name: "FRED (St. Louis Fed)", url: "https://fred.stlouisfed.org/", desc: "Kho dữ liệu vĩ mô Mỹ chuẩn xác & miễn phí" },
+      { name: "IMF (WEO)", url: "https://www.imf.org/en/Publications/WEO", desc: "Triển vọng kinh tế toàn cầu & nợ công" },
+      { name: "World Bank Data", url: "https://data.worldbank.org/", desc: "Dữ liệu GDP, lạm phát, thương mại thế giới" },
+    ],
+    vietnam_trusted: [
+      { name: "Tổng cục Thống kê (GSO)", url: "https://www.gso.gov.vn/", desc: "GDP, CPI, XNK Việt Nam chính thống" },
+      { name: "Ngân hàng Nhà nước (SBV)", url: "https://www.sbv.gov.vn/", desc: "Tỷ giá trung tâm & điều hành tiền tệ" },
+      { name: "VnEconomy", url: "https://vneconomy.vn/", desc: "Phân tích sâu vĩ mô & tài khóa" },
+      { name: "Kinh tế Sài Gòn", url: "https://thesaigontimes.vn/", desc: "Bình luận chính sách kinh tế" },
+      { name: "Nghiên cứu Quốc tế", url: "https://nghiencuuquocte.org/", desc: "Phân tích địa chính trị chuyên sâu" },
+    ],
+    broker_research: [
+      { name: "SSI Research", url: "https://www.ssi.com.vn/khach-hang-ca-nhan/bao-cao-phan-tich", desc: "Báo cáo vĩ mô hàng tháng" },
+      { name: "VNDIRECT Research", url: "https://www.vndirect.com.vn/danh-muc-bai-viet/phan-tich-vi-mo/", desc: "Cập nhật vĩ mô & ngành" },
+      { name: "MBS Research", url: "https://www.mbs.com.vn/vi/phan-tich-dau-tu/", desc: "Báo cáo chiến lược định kỳ" },
+      { name: "HSC Research", url: "https://www.hsc.com.vn/", desc: "Góc nhìn phân tích tổ chức" },
+    ],
+  };
+  const pGroup = (title, items) => `
+    <div style="margin-bottom:12px;">
+      <div style="font-size:12px; font-weight:700; color:var(--cyan); margin-bottom:6px;">${title}</div>
+      <div class="macro-grid" style="margin-bottom:0;">
+        ${(items || []).map((p) => `
+          <a href="${p.url}" target="_blank" rel="noopener noreferrer" class="macro-tile" style="text-decoration:none; color:inherit; display:block;">
+            <strong style="font-size:12.5px; color:#fff;">${p.name} ↗</strong>
+            <div style="font-size:11px; color:var(--muted); margin-top:3px;">${p.desc}</div>
+          </a>
+        `).join("")}
+      </div>
+    </div>
+  `;
+  const portalsEl = document.getElementById("macro-portals-grid");
+  if (portalsEl) {
+    portalsEl.innerHTML =
+      pGroup("Dữ liệu Kinh tế Vĩ mô Gốc (Toàn cầu)", portals.global_original) +
+      pGroup("Nguồn Tiếng Việt Uy tín & Địa chính trị", portals.vietnam_trusted) +
+      pGroup("Báo cáo Vĩ mô CTCK Việt Nam", portals.broker_research);
+  }
 }
 
 async function handleAutoScan() {

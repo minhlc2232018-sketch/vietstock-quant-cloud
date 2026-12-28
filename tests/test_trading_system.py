@@ -206,6 +206,40 @@ def test_crypto_and_commodity_live_fallbacks(monkeypatch: pytest.MonkeyPatch) ->
     assert len(df_g) == 60
 
 
+    # Verify _fetch_yahoo handles Python list volume with None values (pandas 3.x ndarray regression)
+    class _FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "chart": {
+                    "result": [
+                        {
+                            "timestamp": [1730000000 + i * 86400 for i in range(65)],
+                            "indicators": {
+                                "quote": [
+                                    {
+                                        "open": [2600.0] * 65,
+                                        "high": [2610.0] * 65,
+                                        "low": [2590.0] * 65,
+                                        "close": [2605.0] * 65,
+                                        "volume": [None if i == 0 else 1200 for i in range(65)],
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                }
+            }
+
+    provider3 = MarketDataProvider(prefer_live=True)
+    monkeypatch.setattr(provider3._session, "get", lambda *a, **k: _FakeResp())
+    df_y, src_y = provider3.get_ohlcv("XAUUSD", bars=100)
+    assert src_y == "yahoo_live"
+    assert len(df_y) == 65
+    assert float(df_y["volume"].iloc[0]) == 0.0
+
+
 def test_official_exchange_trading_hours_gate(tmp_path: Path) -> None:
     ict = timezone(timedelta(hours=7))
 

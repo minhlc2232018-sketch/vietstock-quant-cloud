@@ -392,11 +392,11 @@ class MarketDataProvider:
                 df = pd.DataFrame(
                     {
                         "date": pd.to_datetime(ts_list, unit="s").strftime("%Y-%m-%d"),
-                        "open": pd.to_numeric(quote["open"], errors="coerce"),
-                        "high": pd.to_numeric(quote["high"], errors="coerce"),
-                        "low": pd.to_numeric(quote["low"], errors="coerce"),
-                        "close": pd.to_numeric(quote["close"], errors="coerce"),
-                        "volume": pd.to_numeric(vols, errors="coerce").fillna(0.0),
+                        "open": pd.Series(pd.to_numeric(quote["open"], errors="coerce")),
+                        "high": pd.Series(pd.to_numeric(quote["high"], errors="coerce")),
+                        "low": pd.Series(pd.to_numeric(quote["low"], errors="coerce")),
+                        "close": pd.Series(pd.to_numeric(quote["close"], errors="coerce")),
+                        "volume": pd.Series(pd.to_numeric(vols, errors="coerce")).fillna(0.0),
                     }
                 ).dropna(subset=["open", "high", "low", "close"])
                 if not df.empty:
