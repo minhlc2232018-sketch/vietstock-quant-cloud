@@ -16,6 +16,7 @@ let appState = {
   positions: [],
   orders: [],
   last_sync: "Chưa đồng bộ",
+  globalFilter: "ALL",
 };
 
 const fmtVND = (n) => Number(n || 0).toLocaleString("vi-VN") + " đ";
@@ -38,8 +39,7 @@ function saveLocal() {
 function loadLocal() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw);
+    return raw ? JSON.parse(raw) : null;
   } catch (_) {
     return null;
   }
@@ -84,7 +84,8 @@ function switchTab(id) {
   document.querySelectorAll(".tab-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === id);
   });
-  document.getElementById("tab-" + id).classList.add("active");
+  const target = document.getElementById("tab-" + id);
+  if (target) target.classList.add("active");
 }
 
 function actionBadge(action) {
@@ -98,6 +99,16 @@ function categoryBadge(cat) {
   if (cat === "Đầu tư giá trị") return `<span class="badge b-value">${cat}</span>`;
   if (cat === "Lướt sóng") return `<span class="badge b-swing">${cat}</span>`;
   return `<span class="badge b-profit">${cat}</span>`;
+}
+
+function assetClassLabel(ac) {
+  const labels = {
+    VN_DERIVATIVE: "Phái sinh (PS)",
+    FOREX: "Ngoại hối (FX)",
+    CRYPTO: "Tiền điện tử (Crypto)",
+    COMMODITY: "Hàng hóa (HH)",
+  };
+  return labels[ac] || ac;
 }
 
 function renderAll() {
@@ -115,11 +126,27 @@ function renderOverviewKPIs() {
   document.getElementById("regime-pill").textContent = "Chế độ Vĩ mô: " + topRegime;
 
   document.getElementById("overview-kpis").innerHTML = `
-    <div class="card"><div class="kpi-label">Danh mục VN Theo dõi</div><div class="kpi-val">${VN_SECTOR_WATCHLIST.length} mã (10 ngành)</div></div>
-    <div class="card"><div class="kpi-label">Đa tài sản Toàn cầu</div><div class="kpi-val info">${GLOBAL_MULTI_ASSET_UNIVERSE.length} tài sản (PS/FX/Crypto/HH)</div></div>
-    <div class="card"><div class="kpi-label">Vị thế Tự động Đang mở</div><div class="kpi-val">${openPos.length} lệnh</div></div>
-    <div class="card"><div class="kpi-label">Lãi/Lỗ Tạm tính Auto-Bot</div><div class="kpi-val ${totalUnrl >= 0 ? "pos" : "neg"}">${fmtVND(totalUnrl)}</div></div>
+    <div class="card card-clickable" data-jump="watchlist" style="margin-bottom:0;">
+      <div class="kpi-label">Cổ phiếu Việt Nam (Bấm để xem)</div>
+      <div class="kpi-val">${VN_SECTOR_WATCHLIST.length} mã (10 ngành)</div>
+    </div>
+    <div class="card card-clickable" data-jump="global" style="margin-bottom:0; border-color:rgba(6,182,212,0.45);">
+      <div class="kpi-label">Đa tài sản Toàn cầu (Bấm để mở danh sách)</div>
+      <div class="kpi-val info">${GLOBAL_MULTI_ASSET_UNIVERSE.length} mã (PS · FX · Crypto · HH) →</div>
+    </div>
+    <div class="card card-clickable" data-jump="autologs" style="margin-bottom:0;">
+      <div class="kpi-label">Vị thế Tự động Đang mở</div>
+      <div class="kpi-val">${openPos.length} lệnh</div>
+    </div>
+    <div class="card card-clickable" data-jump="autologs" style="margin-bottom:0;">
+      <div class="kpi-label">Lãi/Lỗ Tạm tính Auto-Bot</div>
+      <div class="kpi-val ${totalUnrl >= 0 ? "pos" : "neg"}">${fmtVND(totalUnrl)}</div>
+    </div>
   `;
+
+  document.querySelectorAll(".card-clickable").forEach((card) => {
+    card.addEventListener("click", () => switchTab(card.dataset.jump));
+  });
 }
 
 function renderWatchlist() {
@@ -151,18 +178,22 @@ function renderWatchlist() {
     `;
   }).join("");
 
-  document.getElementById("global-universe-body").innerHTML = GLOBAL_MULTI_ASSET_UNIVERSE.map((item) => {
+  const globalFiltered = GLOBAL_MULTI_ASSET_UNIVERSE.filter(
+    (x) => appState.globalFilter === "ALL" || x.asset_class === appState.globalFilter
+  );
+
+  document.getElementById("global-universe-body").innerHTML = globalFiltered.map((item) => {
     const sc = sMap[item.symbol];
     const dec = item.asset_class === "FOREX" ? 4 : 2;
     const px = sc ? fmtNum(sc.price, dec) : fmtNum(item.base_price, dec);
     const levels = sc ? `${fmtNum(sc.entry_price, dec)} / <span class="neg">${fmtNum(sc.stop_loss, dec)}</span> / <span class="pos">${fmtNum(sc.take_profit_1, dec)}</span>` : "—";
     return `
       <tr>
-        <td><span class="badge b-value">${item.asset_class}</span></td>
-        <td><strong>${item.symbol}</strong></td>
-        <td>${item.name}<br><small style="color:var(--muted)">${item.rationale}</small></td>
+        <td><span class="badge b-value">${assetClassLabel(item.asset_class)}</span></td>
+        <td><strong>${item.symbol}</strong><br><small style="color:var(--muted)">${item.exchange}</small></td>
+        <td><strong>${item.name}</strong><br><small style="color:var(--muted)">${item.rationale}</small></td>
         <td>${px}</td>
-        <td>${sc ? actionBadge(sc.action) + " " + sc.direction : actionBadge(null)}</td>
+        <td>${sc ? actionBadge(sc.action) + " " + sc.direction + ` <small style="color:var(--muted)">(${sc.confidence}%)</small>` : actionBadge(null)}</td>
         <td>${levels}</td>
         <td>${sc ? "1:" + sc.risk_reward : "—"}</td>
         <td><button class="btn btn-primary btn-sm sim-trigger" data-sym="${item.symbol}">Mô phỏng 100Tr</button></td>
@@ -325,6 +356,14 @@ async function boot() {
   initStaticSections();
   document.querySelectorAll(".tab-btn").forEach((b) => {
     b.addEventListener("click", () => switchTab(b.dataset.tab));
+  });
+  document.querySelectorAll("#global-filter-bar .btn-filter").forEach((b) => {
+    b.addEventListener("click", () => {
+      document.querySelectorAll("#global-filter-bar .btn-filter").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      appState.globalFilter = b.dataset.asset;
+      renderWatchlist();
+    });
   });
   document.getElementById("sector-filter").addEventListener("change", renderWatchlist);
   document.getElementById("cat-filter").addEventListener("change", renderWatchlist);
