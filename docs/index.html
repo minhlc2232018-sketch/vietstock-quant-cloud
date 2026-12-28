@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vietstock Quant Cloud | Hệ thống Tự động Giao dịch 100% Trên Web</title>
+  <style>
+    :root {
+      --bg: #0b111e; --panel: #121b2e; --panel-2: #18233a; --border: #253454;
+      --text: #e6edf7; --muted: #93a4c3; --green: #10b981; --red: #ef4444;
+      --amber: #f59e0b; --blue: #3b82f6; --cyan: #06b6d4;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; font-size: 14px; }
+    header { background: linear-gradient(90deg, #0e1729 0%, #15223c 100%); border-bottom: 1px solid var(--border); padding: 14px 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .brand h1 { font-size: 18px; font-weight: 700; color: #fff; }
+    .brand p { font-size: 12px; color: var(--muted); }
+    .header-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .btn { border: 1px solid var(--border); background: var(--panel-2); color: var(--text); padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px; transition: 0.15s ease; }
+    .btn:hover { border-color: var(--blue); background: #1e2d4d; }
+    .btn-primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .btn-green { background: #059669; border-color: #059669; color: #fff; }
+    .btn-sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+    nav.tabs { display: flex; gap: 6px; padding: 10px 24px; background: #0e1627; border-bottom: 1px solid var(--border); overflow-x: auto; }
+    .tab-btn { background: transparent; border: 1px solid transparent; color: var(--muted); padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; white-space: nowrap; }
+    .tab-btn.active { background: var(--panel-2); border-color: var(--border); color: #fff; }
+    main { padding: 20px 24px; max-width: 1480px; margin: 0 auto; }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    .kpi-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .kpi-val { font-size: 20px; font-weight: 700; }
+    .pos { color: var(--green); } .neg { color: var(--red); } .warn { color: var(--amber); } .info { color: var(--cyan); }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .b-value { background: rgba(59,130,246,0.18); color: #93c5fd; }
+    .b-swing { background: rgba(245,158,11,0.18); color: #fcd34d; }
+    .b-profit { background: rgba(16,185,129,0.18); color: #6ee7b7; }
+    .b-buy { background: rgba(16,185,129,0.22); color: #34d399; }
+    .b-sell { background: rgba(239,68,68,0.22); color: #fca5a5; }
+    .b-hold { background: rgba(148,163,184,0.18); color: #cbd5e1; }
+    .controls-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 14px; }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 12px; color: var(--muted); }
+    input, select { background: #0b111e; border: 1px solid var(--border); color: #fff; padding: 8px 10px; border-radius: 7px; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; background: #10192b; position: sticky; top: 0; }
+    .table-wrap { overflow-x: auto; max-height: 540px; overflow-y: auto; }
+    .grid-2 { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
+    @media (max-width: 980px) { .grid-2 { grid-template-columns: 1fr; } }
+    .chart-box { width: 100%; height: 240px; background: #0a101d; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+    .status-pill { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: rgba(6,182,212,0.16); color: #67e8f9; border: 1px solid rgba(6,182,212,0.35); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>VIETSTOCK QUANT CLOUD — 100% Web Terminal (Không phụ thuộc máy tính)</h1>
+      <p>GitHub Pages + GitHub Actions Cloud Cron | Chứng khoán VN (10 Ngành × 3 Tiêu chí) · Phái sinh · Forex · Crypto · Hàng hóa</p>
+    </div>
+    <div class="header-actions">
+      <span id="cloud-sync-pill" class="status-pill">Cloud Sync: Đang tải...</span>
+      <span id="regime-pill" class="status-pill">Chế độ: ...</span>
+      <button class="btn btn-green" id="btn-autoscan">⚡ Quét & Tự động Khớp lệnh Ngay</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="watchlist">1. Danh mục 10 Ngành VN & Đa tài sản</button>
+    <button class="tab-btn" data-tab="sim100m">2. Mô phỏng Giao dịch Vốn 100 Triệu</button>
+    <button class="tab-btn" data-tab="autologs">3. Lệnh Tự động & Lưu trữ Trình duyệt/Cloud</button>
+    <button class="tab-btn" data-tab="crises">4. Lịch sử Khủng hoảng & Phòng thủ</button>
+    <button class="tab-btn" data-tab="methods">5. 6 Phương pháp Định lượng & Thông số</button>
+  </nav>
+
+  <main>
+    <section id="tab-watchlist" class="tab-pane active">
+      <div class="kpi-grid" id="overview-kpis"></div>
+
+      <div class="card">
+        <div class="controls-row" style="justify-content: space-between;">
+          <div>
+            <h2 style="font-size:16px;">Danh mục 30 Mã Cổ phiếu Tiềm năng Việt Nam (10 Ngành × 3 Mã)</h2>
+            <p style="font-size:12px; color:var(--muted);">Đứng đầu Đầu tư Giá trị · Đứng đầu Lướt sóng · Dẫn đầu Lợi nhuận (Bấm "Mô phỏng 100Tr" chạy trực tiếp trên trình duyệt)</p>
+          </div>
+          <div class="controls-row" style="margin-bottom:0;">
+            <div class="field">
+              <label>Lọc ngành</label>
+              <select id="sector-filter"><option value="ALL">Tất cả 10 ngành</option></select>
+            </div>
+            <div class="field">
+              <label>Lọc nhóm tiêu chí</label>
+              <select id="cat-filter">
+                <option value="ALL">Tất cả</option>
+                <option value="Đầu tư giá trị">Đầu tư giá trị</option>
+                <option value="Lướt sóng">Lướt sóng</option>
+                <option value="Dẫn đầu lợi nhuận">Dẫn đầu lợi nhuận</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Ngành</th><th>Mã</th><th>Tiêu chí dẫn đầu</th><th>Giá / Tín hiệu</th>
+                <th>P/E</th><th>P/B</th><th>ROE (%)</th><th>Điểm vào / SL / TP1</th><th>Hành động</th>
+              </tr>
+            </thead>
+            <tbody id="vn-watchlist-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 style="font-size:16px; margin-bottom:10px;">Vũ trụ Đa tài sản Toàn cầu (Phái sinh VN30F · Forex · Crypto Live · Hàng hóa)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Nhóm</th><th>Mã</th><th>Tên tài sản</th><th>Giá hiện tại</th>
+                <th>Tín hiệu</th><th>Điểm vào / SL / TP1</th><th>R:R</th><th>Hành động</th>
+              </tr>
+            </thead>
+            <tbody id="global-universe-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-sim100m" class="tab-pane">
+      <div class="card">
+        <h2 style="font-size:16px; margin-bottom:10px;">Mô phỏng Giao dịch Tự động Vốn 100.000.000 VNĐ (Chạy 100% trên Trình duyệt)</h2>
+        <div class="controls-row">
+          <div class="field">
+            <label>Mã giao dịch (VN, VN30F1M, EURUSD, BTCUSDT, XAUUSD...)</label>
+            <input id="sim-symbol" value="HPG" style="min-width:240px;" />
+          </div>
+          <div class="field">
+            <label>Nguồn vốn (VNĐ)</label>
+            <input id="sim-capital" type="number" value="100000000" step="10000000" />
+          </div>
+          <div class="field">
+            <label>Chu kỳ mô phỏng</label>
+            <select id="sim-bars">
+              <option value="150">150 phiên (~7 tháng)</option>
+              <option value="240" selected>240 phiên (~1 năm)</option>
+              <option value="360">360 phiên (~1.5 năm)</option>
+            </select>
+          </div>
+          <button class="btn btn-primary" id="btn-run-sim">▶ Chạy Mô phỏng 100 Triệu</button>
+        </div>
+      </div>
+
+      <div id="sim-output" style="display:none;">
+        <div class="kpi-grid" id="sim-kpis"></div>
+        <div class="grid-2">
+          <div class="card">
+            <h3 style="font-size:15px; margin-bottom:8px;">Đường tăng trưởng Vốn (Equity Curve — VNĐ)</h3>
+            <div class="chart-box" id="equity-chart"></div>
+          </div>
+          <div class="card" id="sim-signal-card"></div>
+        </div>
+        <div class="card">
+          <h3 style="font-size:15px; margin-bottom:8px;">Nhật ký Lệnh Đã Khớp</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Chiều</th><th>Ngày vào</th><th>Giá vào</th><th>Ngày ra</th><th>Giá ra</th>
+                  <th>KL</th><th>Phí + Thuế</th><th>Lãi/Lỗ Ròng (VNĐ)</th><th>Lý do</th>
+                </tr>
+              </thead>
+              <tbody id="sim-trades-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-autologs" class="tab-pane">
+      <div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div>
+          <h2 style="font-size:16px;">Kho Dữ liệu Lưu trữ (GitHub Cloud + Trình duyệt LocalStorage)</h2>
+          <p style="font-size:12px; color:var(--muted);">Tự động đồng bộ từ GitHub Actions Cron và lưu trực tiếp trên trình duyệt của bạn, tải CSV mọi lúc.</p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-sm" id="btn-sync-cloud">🔄 Nạp lại từ GitHub Cloud</button>
+          <button class="btn btn-sm" id="btn-export-orders">⬇ Tải CSV Lệnh Tự động</button>
+          <button class="btn btn-sm" id="btn-export-positions">⬇ Tải CSV Vị thế</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="font-size:15px; margin-bottom:8px;">Vị thế Tự động Đang Mở / Đã Đóng</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Trạng thái</th><th>Mã</th><th>Nhóm</th><th>Chiều</th><th>KL</th>
+                <th>Giá vào</th><th>Hiện tại</th><th>SL / TP1</th><th>Lãi/Lỗ (VNĐ)</th><th>Tin cậy</th><th>Lý do</th>
+              </tr>
+            </thead>
+            <tbody id="positions-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="font-size:15px; margin-bottom:8px;">Sổ Lệnh Tự động Thực thi</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Thời gian</th><th>Mã</th><th>Loại</th><th>Chiều</th><th>KL</th>
+                <th>Giá</th><th>Phí+Thuế</th><th>PnL (VNĐ)</th><th>Nguồn</th><th>Lý do</th>
+              </tr>
+            </thead>
+            <tbody id="orders-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-crises" class="tab-pane">
+      <div class="card">
+        <h2 style="font-size:16px; margin-bottom:10px;">Bộ nhớ Khủng hoảng Tài chính Lịch sử (1929–2022)</h2>
+        <div id="crises-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:14px;"></div>
+      </div>
+    </section>
+
+    <section id="tab-methods" class="tab-pane">
+      <div class="card">
+        <h2 style="font-size:16px; margin-bottom:10px;">6 Phương pháp Khoa học Toàn cầu & Vi cấu trúc 5 Thị trường</h2>
+        <div id="methods-list" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:14px; margin-bottom:16px;"></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Tài sản</th><th>Bước lô</th><th>Ký quỹ</th><th>Thanh toán</th><th>Bán khống</th><th>Phí & Thuế</th></tr>
+            </thead>
+            <tbody id="specs-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

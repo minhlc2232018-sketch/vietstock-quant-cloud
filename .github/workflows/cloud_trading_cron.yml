@@ -1,0 +1,42 @@
+name: Cloud Auto-Trading Cron (Vietstock & Global)
+
+on:
+  schedule:
+    # Chạy tự động 3 lần/ngày các ngày giao dịch (Giờ Việt Nam UTC+7: 09:30, 14:45, 21:00)
+    - cron: "30 2 * * 1-5"
+    - cron: "45 7 * * 1-5"
+    - cron: "0 14 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  cloud-quant-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lightweight dependencies
+        run: pip install pandas numpy requests
+
+      - name: Fetch live Vietstock/Binance/Yahoo & Auto-Execute Signals
+        run: python cloud_sync.py
+
+      - name: Commit updated cloud state & CSV audit logs
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data/cloud_state.json data/
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(cloud-quant): update live signals and auto-executed orders"
+            git push
+          else
+            echo "No changes to commit."
+          fi

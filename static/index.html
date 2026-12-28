@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hệ thống Tự động Giao dịch Định lượng Đa tài sản | Vietstock Quant Terminal</title>
+  <style>
+    :root {
+      --bg: #0b111e;
+      --panel: #121b2e;
+      --panel-2: #18233a;
+      --border: #253454;
+      --text: #e6edf7;
+      --muted: #93a4c3;
+      --green: #10b981;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --blue: #3b82f6;
+      --cyan: #06b6d4;
+      --purple: #8b5cf6;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      font-size: 14px;
+    }
+    header {
+      background: linear-gradient(90deg, #0e1729 0%, #15223c 100%);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand h1 { font-size: 18px; font-weight: 700; color: #fff; }
+    .brand p { font-size: 12px; color: var(--muted); }
+    .header-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 13px;
+      transition: 0.15s ease;
+    }
+    .btn:hover { border-color: var(--blue); background: #1e2d4d; }
+    .btn-primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .btn-primary:hover { background: #2563eb; }
+    .btn-green { background: #059669; border-color: #059669; color: #fff; }
+    .btn-green:hover { background: #047857; }
+    .btn-sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+
+    nav.tabs {
+      display: flex;
+      gap: 6px;
+      padding: 10px 24px;
+      background: #0e1627;
+      border-bottom: 1px solid var(--border);
+      overflow-x: auto;
+    }
+    .tab-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .tab-btn.active {
+      background: var(--panel-2);
+      border-color: var(--border);
+      color: #fff;
+    }
+
+    main { padding: 20px 24px; max-width: 1480px; margin: 0 auto; }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .kpi-val { font-size: 20px; font-weight: 700; }
+    .pos { color: var(--green); }
+    .neg { color: var(--red); }
+    .warn { color: var(--amber); }
+    .info { color: var(--cyan); }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .b-value { background: rgba(59,130,246,0.18); color: #93c5fd; }
+    .b-swing { background: rgba(245,158,11,0.18); color: #fcd34d; }
+    .b-profit { background: rgba(16,185,129,0.18); color: #6ee7b7; }
+    .b-buy { background: rgba(16,185,129,0.22); color: #34d399; }
+    .b-sell { background: rgba(239,68,68,0.22); color: #fca5a5; }
+    .b-hold { background: rgba(148,163,184,0.18); color: #cbd5e1; }
+
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: end;
+      margin-bottom: 14px;
+    }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 12px; color: var(--muted); }
+    input, select {
+      background: #0b111e;
+      border: 1px solid var(--border);
+      color: #fff;
+      padding: 8px 10px;
+      border-radius: 7px;
+      font-size: 13px;
+    }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      padding: 9px 10px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; background: #10192b; position: sticky; top: 0; }
+    tr:hover td { background: rgba(255,255,255,0.02); }
+    .table-wrap { overflow-x: auto; max-height: 540px; overflow-y: auto; }
+
+    .grid-2 { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
+    @media (max-width: 980px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .chart-box {
+      width: 100%;
+      height: 240px;
+      background: #0a101d;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+    }
+    .status-pill {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(6,182,212,0.16);
+      color: #67e8f9;
+      border: 1px solid rgba(6,182,212,0.35);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>VIETSTOCK QUANT TERMINAL — Hệ thống Tự động Giao dịch Đa tài sản</h1>
+      <p>Chứng khoán VN (10 Ngành × 3 Tiêu chí) · Phái sinh VN30F · Ngoại hối · Tiền điện tử · Hàng hóa | Quản trị Rủi ro Khủng hoảng 1929–2022</p>
+    </div>
+    <div class="header-actions">
+      <span id="regime-pill" class="status-pill">Chế độ: Đang tải...</span>
+      <button class="btn btn-green" onclick="runAutoScan()">⚡ Quét & Tự động Khớp lệnh Toàn thị trường</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab-btn active" onclick="switchTab('watchlist', this)">1. Danh mục 10 Ngành VN & Đa tài sản</button>
+    <button class="tab-btn" onclick="switchTab('sim100m', this)">2. Mô phỏng Giao dịch Vốn 100 Triệu</button>
+    <button class="tab-btn" onclick="switchTab('autologs', this)">3. Lệnh Tự động & Dữ liệu Lưu trữ</button>
+    <button class="tab-btn" onclick="switchTab('crises', this)">4. Lịch sử Khủng hoảng & Phòng thủ</button>
+    <button class="tab-btn" onclick="switchTab('methods', this)">5. 6 Phương pháp Định lượng Quốc tế</button>
+  </nav>
+
+  <main>
+    <!-- TAB 1: WATCHLIST -->
+    <section id="tab-watchlist" class="tab-pane active">
+      <div class="kpi-grid" id="overview-kpis"></div>
+
+      <div class="card">
+        <div class="controls-row" style="justify-content: space-between;">
+          <div>
+            <h2 style="font-size:16px;">Danh mục 30 Mã Cổ phiếu Tiềm năng Việt Nam (10 Ngành × 3 Mã)</h2>
+            <p style="font-size:12px; color:var(--muted);">Mỗi ngành chọn lọc 3 đại diện: Đứng đầu Đầu tư Giá trị · Đứng đầu Lướt sóng · Dẫn đầu Lợi nhuận</p>
+          </div>
+          <div class="controls-row" style="margin-bottom:0;">
+            <div class="field">
+              <label>Lọc ngành</label>
+              <select id="sector-filter" onchange="renderWatchlist()">
+                <option value="ALL">Tất cả 10 ngành</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Lọc nhóm tiêu chí</label>
+              <select id="cat-filter" onchange="renderWatchlist()">
+                <option value="ALL">Tất cả</option>
+                <option value="Đầu tư giá trị">Đầu tư giá trị</option>
+                <option value="Lướt sóng">Lướt sóng</option>
+                <option value="Dẫn đầu lợi nhuận">Dẫn đầu lợi nhuận</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Ngành</th>
+                <th>Mã</th>
+                <th>Tiêu chí dẫn đầu</th>
+                <th>Giá / Tín hiệu</th>
+                <th>P/E</th>
+                <th>P/B</th>
+                <th>ROE (%)</th>
+                <th>Điểm vào / SL / TP1</th>
+                <th>Hành động</th>
+              </tr>
+            </thead>
+            <tbody id="vn-watchlist-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 style="font-size:16px; margin-bottom:10px;">Vũ trụ Đa tài sản Toàn cầu (Phái sinh VN30F · Ngoại hối · Crypto · Hàng hóa)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Nhóm tài sản</th>
+                <th>Mã</th>
+                <th>Tên tài sản</th>
+                <th>Giá hiện tại</th>
+                <th>Tín hiệu</th>
+                <th>Điểm vào / SL / TP1</th>
+                <th>R:R</th>
+                <th>Hành động</th>
+              </tr>
+            </thead>
+            <tbody id="global-universe-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: 100M SIMULATOR -->
+    <section id="tab-sim100m" class="tab-pane">
+      <div class="card">
+        <h2 style="font-size:16px; margin-bottom:10px;">Mô phỏng Giao dịch Tự động với Nguồn vốn 100.000.000 VNĐ</h2>
+        <div class="controls-row">
+          <div class="field">
+            <label>Mã giao dịch (VN, VN30F1M, Forex, Crypto, Vàng...)</label>
+            <input id="sim-symbol" value="HPG" placeholder="VD: HPG, FPT, VCB, VN30F1M, BTCUSDT, XAUUSD" style="min-width:240px;" />
+          </div>
+          <div class="field">
+            <label>Nguồn vốn (VNĐ)</label>
+            <input id="sim-capital" type="number" value="100000000" step="10000000" />
+          </div>
+          <div class="field">
+            <label>Chu kỳ mô phỏng (phiên)</label>
+            <select id="sim-bars">
+              <option value="150">150 phiên (~7 tháng)</option>
+              <option value="240" selected>240 phiên (~1 năm)</option>
+              <option value="360">360 phiên (~1.5 năm)</option>
+            </select>
+          </div>
+          <button class="btn btn-primary" onclick="runSimulation()">▶ Chạy Mô phỏng 100 Triệu</button>
+        </div>
+      </div>
+
+      <div id="sim-output" style="display:none;">
+        <div class="kpi-grid" id="sim-kpis"></div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3 style="font-size:15px; margin-bottom:8px;">Đường tăng trưởng Vốn (Equity Curve — VNĐ)</h3>
+            <div class="chart-box" id="equity-chart"></div>
+          </div>
+          <div class="card" id="sim-signal-card"></div>
+        </div>
+
+        <div class="card">
+          <h3 style="font-size:15px; margin-bottom:8px;">Nhật ký Các Lệnh Đã Khớp trong Mô phỏng</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Chiều</th>
+                  <th>Ngày vào</th>
+                  <th>Giá vào</th>
+                  <th>Ngày ra</th>
+                  <th>Giá ra</th>
+                  <th>Khối lượng</th>
+                  <th>Phí + Thuế</th>
+                  <th>Lãi/Lỗ Ròng (VNĐ)</th>
+                  <th>Lý do đóng lệnh</th>
+                </tr>
+              </thead>
+              <tbody id="sim-trades-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: AUTO ORDERS & STORAGE -->
+    <section id="tab-autologs" class="tab-pane">
+      <div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div>
+          <h2 style="font-size:16px;">Kho Dữ liệu Tự động Giao dịch (SQLite + CSV Audit)</h2>
+          <p style="font-size:12px; color:var(--muted);">Tự động thực thi các mã đủ điều kiện và lưu trữ lâu dài để đối chiếu hiệu quả.</p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <a class="btn btn-sm" href="/api/export/auto_orders.csv">⬇ Tải auto_orders.csv</a>
+          <a class="btn btn-sm" href="/api/export/auto_positions.csv">⬇ Tải auto_positions.csv</a>
+          <a class="btn btn-sm" href="/api/export/watchlist_signals.csv">⬇ Tải watchlist_signals.csv</a>
+          <a class="btn btn-sm" href="/api/export/simulations_summary.csv">⬇ Tải simulations_summary.csv</a>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="font-size:15px; margin-bottom:8px;">Vị thế Tự động Đang Mở / Đã Đóng</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Trạng thái</th>
+                <th>Mã</th>
+                <th>Nhóm</th>
+                <th>Chiều</th>
+                <th>KL</th>
+                <th>Giá vào</th>
+                <th>Giá hiện tại</th>
+                <th>SL / TP1</th>
+                <th>Lãi/Lỗ Tạm tính (VNĐ)</th>
+                <th>Độ tin cậy</th>
+                <th>Lý do</th>
+              </tr>
+            </thead>
+            <tbody id="positions-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="font-size:15px; margin-bottom:8px;">Sổ Lệnh Tự động Thực thi (Auto-Executed Ledger)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Thời gian</th>
+                <th>Mã</th>
+                <th>Loại lệnh</th>
+                <th>Chiều</th>
+                <th>KL</th>
+                <th>Giá khớp</th>
+                <th>Phí + Thuế</th>
+                <th>PnL Thực hiện (VNĐ)</th>
+                <th>Nguồn</th>
+                <th>Lý do định lượng</th>
+              </tr>
+            </thead>
+            <tbody id="orders-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: HISTORICAL CRISES -->
+    <section id="tab-crises" class="tab-pane">
+      <div class="card">
+        <h2 style="font-size:16px; margin-bottom:10px;">Bộ nhớ Khủng hoảng Tài chính Lịch sử & Quy tắc Bảo vệ Hệ thống</h2>
+        <div id="crises-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:14px;"></div>
+      </div>
+    </section>
+
+    <!-- TAB 5: GLOBAL METHODS -->
+    <section id="tab-methods" class="tab-pane">
+      <div class="card">
+        <h2 style="font-size:16px; margin-bottom:10px;">6 Trụ cột Phương pháp Khoa học trên Các Sàn Giao dịch Thế giới</h2>
+        <div id="methods-list" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:14px; margin-bottom:16px;"></div>
+        <h3 style="font-size:15px; margin-bottom:8px;">Thông số Vi cấu trúc 5 Loại Tài sản</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Tài sản</th>
+                <th>Bước lô (Lot)</th>
+                <th>Ký quỹ Ban đầu</th>
+                <th>Thanh toán</th>
+                <th>Bán khống (Short)</th>
+                <th>Phí & Thuế</th>
+              </tr>
+            </thead>
+            <tbody id="specs-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let state = {
+      vn_watchlist: [],
+      global_universe: [],
+      latest_scan: [],
+      positions: [],
+      orders: [],
+      simulations: [],
+      crises: [],
+      quant_methods: [],
+      market_specs: {}
+    };
+
+    const fmtVND = (n) => Number(n || 0).toLocaleString("vi-VN") + " đ";
+    const fmtNum = (n, d = 2) => Number(n || 0).toLocaleString("vi-VN", { maximumFractionDigits: d });
+
+    function switchTab(id, btn) {
+      document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.getElementById("tab-" + id).classList.add("active");
+      if (btn) btn.classList.add("active");
+    }
+
+    function actionBadge(action) {
+      if (!action) return '<span class="badge b-hold">CHƯA QUÉT</span>';
+      if (action.includes("BUY")) return `<span class="badge b-buy">${action}</span>`;
+      if (action.includes("SELL")) return `<span class="badge b-sell">${action}</span>`;
+      return `<span class="badge b-hold">${action}</span>`;
+    }
+
+    function categoryBadge(cat) {
+      if (cat === "Đầu tư giá trị") return `<span class="badge b-value">${cat}</span>`;
+      if (cat === "Lướt sóng") return `<span class="badge b-swing">${cat}</span>`;
+      return `<span class="badge b-profit">${cat}</span>`;
+    }
+
+    async function loadOverview() {
+      const res = await fetch("/api/overview");
+      state = await res.json();
+      populateSectorFilter();
+      renderOverviewKPIs();
+      renderWatchlist();
+      renderAutoLogs();
+      renderCrises();
+      renderMethods();
+    }
+
+    function populateSectorFilter() {
+      const sel = document.getElementById("sector-filter");
+      const current = sel.value;
+      const sectors = [...new Set(state.vn_watchlist.map(x => x.sector))];
+      sel.innerHTML = '<option value="ALL">Tất cả 10 ngành</option>' +
+        sectors.map(s => `<option value="${s}">${s}</option>`).join("");
+      if (sectors.includes(current)) sel.value = current;
+    }
+
+    function scanMap() {
+      const map = {};
+      (state.latest_scan || []).forEach(s => { map[s.symbol] = s; });
+      return map;
+    }
+
+    function renderOverviewKPIs() {
+      const openPos = (state.positions || []).filter(p => p.status === "OPEN");
+      const totalUnrealized = openPos.reduce((a, b) => a + (b.unrealized_pnl_vnd || 0), 0);
+      const scans = state.latest_scan || [];
+      const regimes = {};
+      scans.forEach(s => { regimes[s.regime] = (regimes[s.regime] || 0) + 1; });
+      const topRegime = Object.entries(regimes).sort((a,b) => b[1]-a[1])[0]?.[0] || "CHƯA QUÉT";
+      document.getElementById("regime-pill").textContent = "Chế độ Vĩ mô: " + topRegime;
+
+      document.getElementById("overview-kpis").innerHTML = `
+        <div class="card"><div class="kpi-label">Danh mục VN Theo dõi</div><div class="kpi-val">${state.vn_watchlist.length} mã (10 ngành)</div></div>
+        <div class="card"><div class="kpi-label">Đa tài sản Toàn cầu</div><div class="kpi-val info">${state.global_universe.length} tài sản (PS/FX/Crypto/HH)</div></div>
+        <div class="card"><div class="kpi-label">Vị thế Tự động Đang mở</div><div class="kpi-val">${openPos.length} lệnh</div></div>
+        <div class="card"><div class="kpi-label">Lãi/Lỗ Tạm tính Auto-Bot</div><div class="kpi-val ${totalUnrealized >= 0 ? 'pos' : 'neg'}">${fmtVND(totalUnrealized)}</div></div>
+      `;
+    }
+
+    function renderWatchlist() {
+      const sec = document.getElementById("sector-filter").value;
+      const cat = document.getElementById("cat-filter").value;
+      const sMap = scanMap();
+
+      const vnFiltered = state.vn_watchlist.filter(x =>
+        (sec === "ALL" || x.sector === sec) && (cat === "ALL" || x.category === cat)
+      );
+
+      document.getElementById("vn-watchlist-body").innerHTML = vnFiltered.map(item => {
+        const sc = sMap[item.symbol];
+        const px = sc ? fmtNum(sc.price, 0) : fmtNum(item.base_price, 0);
+        const sigHtml = sc ? `${actionBadge(sc.action)} <small style="color:var(--muted)">(${sc.confidence}%)</small>` : actionBadge(null);
+        const levels = sc ? `${fmtNum(sc.entry_price,0)} / <span class="neg">${fmtNum(sc.stop_loss,0)}</span> / <span class="pos">${fmtNum(sc.take_profit_1,0)}</span>` : "—";
+        return `
+          <tr>
+            <td><strong>${item.sector}</strong></td>
+            <td><strong>${item.symbol}</strong><br><small style="color:var(--muted)">${item.exchange}</small></td>
+            <td>${categoryBadge(item.category)}<br><small style="color:var(--muted)">${item.name}</small></td>
+            <td>${px} đ<br>${sigHtml}</td>
+            <td>${item.pe_ratio}x</td>
+            <td>${item.pb_ratio}x</td>
+            <td>${item.roe_pct}%</td>
+            <td>${levels}</td>
+            <td><button class="btn btn-primary btn-sm" onclick="quickSimulate('${item.symbol}')">Mô phỏng 100Tr</button></td>
+          </tr>
+        `;
+      }).join("");
+
+      document.getElementById("global-universe-body").innerHTML = state.global_universe.map(item => {
+        const sc = sMap[item.symbol];
+        const dec = item.asset_class === "FOREX" ? 4 : 2;
+        const px = sc ? fmtNum(sc.price, dec) : fmtNum(item.base_price, dec);
+        const levels = sc ? `${fmtNum(sc.entry_price,dec)} / <span class="neg">${fmtNum(sc.stop_loss,dec)}</span> / <span class="pos">${fmtNum(sc.take_profit_1,dec)}</span>` : "—";
+        return `
+          <tr>
+            <td><span class="badge b-value">${item.asset_class}</span></td>
+            <td><strong>${item.symbol}</strong></td>
+            <td>${item.name}<br><small style="color:var(--muted)">${item.rationale}</small></td>
+            <td>${px}</td>
+            <td>${sc ? actionBadge(sc.action) + " " + sc.direction : actionBadge(null)}</td>
+            <td>${levels}</td>
+            <td>${sc ? "1:" + sc.risk_reward : "—"}</td>
+            <td><button class="btn btn-primary btn-sm" onclick="quickSimulate('${item.symbol}')">Mô phỏng 100Tr</button></td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function quickSimulate(symbol) {
+      document.getElementById("sim-symbol").value = symbol;
+      const tabBtns = document.querySelectorAll(".tab-btn");
+      switchTab("sim100m", tabBtns[1]);
+      runSimulation();
+    }
+
+    async function runSimulation() {
+      const symbol = document.getElementById("sim-symbol").value.trim().toUpperCase();
+      const capital_vnd = Number(document.getElementById("sim-capital").value || 100000000);
+      const bars = Number(document.getElementById("sim-bars").value || 240);
+
+      const res = await fetch("/api/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ symbol, capital_vnd, bars })
+      });
+      const data = await res.json();
+      if (data.error) { alert(data.error); return; }
+
+      document.getElementById("sim-output").style.display = "block";
+      const pnlCls = data.net_profit_vnd >= 0 ? "pos" : "neg";
+      document.getElementById("sim-kpis").innerHTML = `
+        <div class="card"><div class="kpi-label">Mã & Nguồn dữ liệu</div><div class="kpi-val">${data.symbol} <small style="font-size:12px; color:var(--cyan)">(${data.data_source})</small></div></div>
+        <div class="card"><div class="kpi-label">Vốn Cuối kỳ</div><div class="kpi-val ${pnlCls}">${fmtVND(data.final_capital_vnd)}</div></div>
+        <div class="card"><div class="kpi-label">Lợi nhuận Ròng (ROI)</div><div class="kpi-val ${pnlCls}">${data.net_profit_vnd >= 0 ? "+" : ""}${fmtVND(data.net_profit_vnd)} (${data.roi_pct}%)</div></div>
+        <div class="card"><div class="kpi-label">Win Rate / Profit Factor</div><div class="kpi-val">${data.win_rate_pct}% / PF ${data.profit_factor}</div></div>
+        <div class="card"><div class="kpi-label">Max Drawdown / Sharpe</div><div class="kpi-val warn">-${data.max_drawdown_pct}% / ${data.sharpe_ratio}</div></div>
+      `;
+
+      const sig = data.current_signal;
+      document.getElementById("sim-signal-card").innerHTML = `
+        <h3 style="font-size:15px; margin-bottom:10px;">Kế hoạch Điểm Vào / Điểm Ra Hiện tại (${fmtVND(capital_vnd)})</h3>
+        <p style="margin-bottom:8px;">Chế độ: <strong>${sig.regime}</strong> · Khuyến nghị: ${actionBadge(sig.action)} <strong>${sig.direction}</strong> (Tin cậy: ${sig.confidence}%)</p>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px; font-size:13px;">
+          <div>Điểm vào (Entry): <strong>${fmtNum(sig.entry_price)}</strong></div>
+          <div>Cắt lỗ (Stop Loss): <strong class="neg">${fmtNum(sig.stop_loss)}</strong></div>
+          <div>Chốt lời 1 (TP1): <strong class="pos">${fmtNum(sig.take_profit_1)}</strong></div>
+          <div>Chốt lời 2 (TP2): <strong class="pos">${fmtNum(sig.take_profit_2)}</strong></div>
+          <div>Khối lượng tối ưu: <strong>${sig.suggested_qty}</strong></div>
+          <div>Tỷ lệ R:R: <strong>1 : ${sig.risk_reward}</strong></div>
+        </div>
+        <p style="font-size:12px; color:var(--muted);"><strong>Điểm thành phần:</strong> Trend ${sig.sub_scores.trend_turtle} | MeanRev ${sig.sub_scores.mean_reversion} | Momentum ${sig.sub_scores.momentum_flow} | Value ${sig.sub_scores.value_quality}</p>
+        <ul style="margin-top:8px; padding-left:18px; font-size:12px; color:#cbd5e1;">
+          ${sig.reasons.map(r => `<li>${r}</li>`).join("")}
+        </ul>
+      `;
+
+      renderEquityChart(data.equity_curve || []);
+
+      document.getElementById("sim-trades-body").innerHTML = (data.trades || []).map(t => `
+        <tr>
+          <td><strong>${t.direction}</strong></td>
+          <td>${t.entry_date}</td>
+          <td>${fmtNum(t.entry_price)}</td>
+          <td>${t.exit_date}</td>
+          <td>${fmtNum(t.exit_price)}</td>
+          <td>${t.qty}</td>
+          <td>${fmtVND(t.fees_tax_vnd)}</td>
+          <td class="${t.net_pnl_vnd >= 0 ? 'pos' : 'neg'}"><strong>${t.net_pnl_vnd >= 0 ? '+' : ''}${fmtVND(t.net_pnl_vnd)}</strong></td>
+          <td>${t.reason}</td>
+        </tr>
+      `).join("") || '<tr><td colspan="9" style="color:var(--muted);">Chưa phát sinh lệnh đóng trong giai đoạn này.</td></tr>';
+    }
+
+    function renderEquityChart(curve) {
+      const box = document.getElementById("equity-chart");
+      if (!curve.length) { box.innerHTML = "<p>Không có dữ liệu biểu đồ</p>"; return; }
+      const w = 620, h = 210, pad = 20;
+      const vals = curve.map(c => c.equity_vnd);
+      const minV = Math.min(...vals), maxV = Math.max(...vals);
+      const span = Math.max(maxV - minV, 1);
+      const pts = curve.map((c, idx) => {
+        const x = pad + (idx / Math.max(curve.length - 1, 1)) * (w - 2 * pad);
+        const y = (h - pad) - ((c.equity_vnd - minV) / span) * (h - 2 * pad);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(" ");
+      const color = vals[vals.length - 1] >= vals[0] ? "#10b981" : "#ef4444";
+      box.innerHTML = `
+        <svg viewBox="0 0 ${w} ${h}" width="100%" height="100%">
+          <polyline fill="none" stroke="${color}" stroke-width="2.5" points="${pts}" />
+          <text x="${pad}" y="16" fill="#93a4c3" font-size="11">Max: ${fmtVND(maxV)} | Min: ${fmtVND(minV)}</text>
+        </svg>
+      `;
+    }
+
+    async function runAutoScan() {
+      const res = await fetch("/api/autoscan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ capital_per_trade_vnd: 100000000, min_confidence: 55 })
+      });
+      const data = await res.json();
+      state.latest_scan = data.scan_results || [];
+      state.positions = data.positions || [];
+      state.orders = data.orders || [];
+      renderOverviewKPIs();
+      renderWatchlist();
+      renderAutoLogs();
+      alert(`Đã quét xong ${data.total_scanned} tài sản! Chế độ: ${data.dominant_regime}. Tự động khớp ${data.executed_orders_count} lệnh mới.`);
+    }
+
+    function renderAutoLogs() {
+      document.getElementById("positions-body").innerHTML = (state.positions || []).map(p => `
+        <tr>
+          <td><span class="badge ${p.status === 'OPEN' ? 'b-buy' : 'b-hold'}">${p.status}</span></td>
+          <td><strong>${p.symbol}</strong></td>
+          <td>${p.asset_class}</td>
+          <td>${p.direction}</td>
+          <td>${p.qty}</td>
+          <td>${fmtNum(p.entry_price)}</td>
+          <td>${fmtNum(p.current_price)}</td>
+          <td><span class="neg">${fmtNum(p.stop_loss)}</span> / <span class="pos">${fmtNum(p.take_profit_1)}</span></td>
+          <td class="${p.unrealized_pnl_vnd >= 0 ? 'pos' : 'neg'}">${fmtVND(p.unrealized_pnl_vnd)}</td>
+          <td>${p.confidence}%</td>
+          <td><small>${p.rationale}</small></td>
+        </tr>
+      `).join("") || '<tr><td colspan="11" style="color:var(--muted);">Chưa có vị thế tự động. Nhấn "Quét & Tự động Khớp lệnh" ở góc trên bên phải.</td></tr>';
+
+      document.getElementById("orders-body").innerHTML = (state.orders || []).map(o => `
+        <tr>
+          <td>${o.created_at}</td>
+          <td><strong>${o.symbol}</strong></td>
+          <td>${o.order_type}</td>
+          <td>${actionBadge(o.side)}</td>
+          <td>${o.qty}</td>
+          <td>${fmtNum(o.price)}</td>
+          <td>${fmtVND((o.fee_vnd || 0) + (o.tax_vnd || 0))}</td>
+          <td class="${o.pnl_vnd >= 0 ? 'pos' : 'neg'}">${fmtVND(o.pnl_vnd)}</td>
+          <td><small>${o.data_source}</small></td>
+          <td><small>${o.rationale}</small></td>
+        </tr>
+      `).join("") || '<tr><td colspan="10" style="color:var(--muted);">Chưa có lệnh tự động nào được ghi nhận.</td></tr>';
+    }
+
+    function renderCrises() {
+      document.getElementById("crises-grid").innerHTML = (state.crises || []).map(c => `
+        <div class="card" style="margin-bottom:0; background:var(--panel-2);">
+          <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+            <strong style="color:#fff;">${c.year}: ${c.name}</strong>
+            <span class="badge b-sell">${c.peak_to_trough}</span>
+          </div>
+          <p style="font-size:12px; color:var(--muted); margin-bottom:6px;"><strong>Nguyên nhân:</strong> ${c.root_cause}</p>
+          <p style="font-size:12px; color:#67e8f9;"><strong>Quy tắc phòng thủ tự động:</strong> ${c.system_defense_rule}</p>
+        </div>
+      `).join("");
+    }
+
+    function renderMethods() {
+      document.getElementById("methods-list").innerHTML = (state.quant_methods || []).map(m => `
+        <div class="card" style="margin-bottom:0; background:var(--panel-2);">
+          <strong style="color:#fff; display:block; margin-bottom:6px;">${m.name}</strong>
+          <p style="font-size:12px; color:var(--muted);">${m.usage}</p>
+        </div>
+      `).join("");
+
+      document.getElementById("specs-body").innerHTML = Object.values(state.market_specs || {}).map(s => `
+        <tr>
+          <td><strong>${s.display_name}</strong></td>
+          <td>${s.lot_size}</td>
+          <td>${(s.initial_margin_pct * 100).toFixed(1)}%</td>
+          <td>T+${s.settlement_days}</td>
+          <td>${s.allow_short ? '<span class="pos">Có (2 chiều)</span>' : 'Không'}</td>
+          <td>Phí ${(s.buy_fee_rate*100).toFixed(3)}% / Thuế ${(s.sell_tax_rate*100).toFixed(2)}%</td>
+        </tr>
+      `).join("");
+    }
+
+    loadOverview();
+  </script>
+</body>
+</html>
