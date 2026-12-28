@@ -1,10 +1,11 @@
-"""Market data provider with Vietstock Finance integration and calibrated simulation fallback."""
+"""Market data provider with Vietstock, Binance Vision, Coinbase, Kraken, Yahoo & Stooq fallbacks."""
 
 from __future__ import annotations
 
 import hashlib
+import io
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional, Tuple
 
 import numpy as np
@@ -17,6 +18,28 @@ from .config import (
     InstrumentInfo,
     MARKET_SPECS,
 )
+
+COINBASE_PRODUCTS = {
+    "BTCUSDT": "BTC-USD",
+    "ETHUSDT": "ETH-USD",
+    "SOLUSDT": "SOL-USD",
+}
+
+KRAKEN_PAIRS = {
+    "BTCUSDT": "XXBTZUSD",
+    "ETHUSDT": "XETHZUSD",
+    "SOLUSDT": "SOLUSD",
+}
+
+STOOQ_SYMBOLS = {
+    "XAUUSD": "xauusd",
+    "XAGUSD": "xagusd",
+    "WTI": "cl.f",
+    "EURUSD": "eurusd",
+    "USDJPY": "usdjpy",
+    "GBPUSD": "gbpusd",
+    "AUDUSD": "audusd",
+}
 
 
 def infer_instrument(symbol: str) -> InstrumentInfo:
@@ -39,29 +62,33 @@ def infer_instrument(symbol: str) -> InstrumentInfo:
         )
     if clean.endswith("USDT") or clean in {"BTC", "ETH", "SOL", "BNB", "XRP"}:
         sym = clean if clean.endswith("USDT") else f"{clean}USDT"
+        base = sym.replace("USDT", "")
         return InstrumentInfo(
             symbol=sym,
             name=f"Crypto {sym}",
             asset_class=AssetClass.CRYPTO,
             sector="Tiền điện tử",
             category="Crypto Spot",
-            exchange="BINANCE-SPOT",
+            exchange="BINANCE/COINBASE",
             base_price=100.0,
             daily_vol=0.038,
             beta=2.0,
+            yahoo_ticker=f"{base}-USD",
             binance_symbol=sym,
         )
     if clean in {"XAUUSD", "XAGUSD", "WTI", "BRENT", "GOLD", "OIL"}:
+        yt = "GC=F" if ("XAU" in clean or "GOLD" in clean) else ("SI=F" if "XAG" in clean else "CL=F")
         return InstrumentInfo(
             symbol=clean,
             name=f"Hàng hóa {clean}",
             asset_class=AssetClass.COMMODITY,
             sector="Hàng hóa",
             category="Commodity",
-            exchange="COMMODITY-GLOBAL",
-            base_price=2_640.0 if "XAU" in clean or "GOLD" in clean else 72.0,
+            exchange="COMEX/NYMEX",
+            base_price=2_640.0 if yt == "GC=F" else (31.0 if yt == "SI=F" else 72.0),
             daily_vol=0.015,
             beta=0.3,
+            yahoo_ticker=yt,
         )
     if len(clean) == 6 and clean[:3].isalpha() and clean[3:].isalpha() and any(
         ccy in clean for ccy in ("USD", "EUR", "JPY", "GBP", "AUD", "CHF", "CAD")
@@ -76,9 +103,9 @@ def infer_instrument(symbol: str) -> InstrumentInfo:
             base_price=150.0 if "JPY" in clean else 1.10,
             daily_vol=0.006,
             beta=0.4,
+            yahoo_ticker=f"{clean}=X",
         )
 
-    # Default: Vietnam stock ticker (3 uppercase letters)
     return InstrumentInfo(
         symbol=clean,
         name=f"Cổ phiếu {clean}",
@@ -98,24 +125,17 @@ def infer_instrument(symbol: str) -> InstrumentInfo:
 
 
 class MarketDataProvider:
-    """Fetches live OHLCV data from Vietstock/Binance/Yahoo with calibrated offline fallback."""
+    """Multi-provider live OHLCV fetcher with bounded LRU/TTL RAM cache and offline fallback."""
 
-    def __init__(self, timeout_sec: float = 3.5, prefer_live: bool = True, max_cache_entries: int = 48) -> None:
+    def __init__(self, timeout_sec: float = 4.0, prefer_live: bool = True, max_cache_entries: int = 48) -> None:
         self.timeout_sec = timeout_sec
         self.prefer_live = prefer_live
         self.max_cache_entries = max_cache_entries
         self._cache: Dict[Tuple[str, int], Tuple[pd.DataFrame, str, float]] = {}
         self._session = requests.Session()
-        self._session.headers.update(
-            {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                "Referer": "https://finance.vietstock.vn/",
-                "Origin": "https://finance.vietstock.vn",
-            }
-        )
+        self._ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
     def prune_cache(self, ttl_sec: float = 180.0) -> int:
-        """Evict expired and oldest cached DataFrames to keep RAM footprint bounded."""
         now_ts = time.time()
         expired = [k for k, (_, _, ts) in self._cache.items() if now_ts - ts >= ttl_sec]
         for k in expired:
@@ -140,7 +160,6 @@ class MarketDataProvider:
         bars: int = 240,
         force_simulated: bool = False,
     ) -> Tuple[pd.DataFrame, str]:
-        """Return (DataFrame[date, open, high, low, close, volume], data_source)."""
         self.prune_cache()
         inst = infer_instrument(symbol)
         cache_key = (inst.symbol, bars)
@@ -148,7 +167,7 @@ class MarketDataProvider:
 
         if not force_simulated and cache_key in self._cache:
             cached_df, cached_src, ts = self._cache[cache_key]
-            if now_ts - ts < 180:  # 3-minute memory cache
+            if now_ts - ts < 180:
                 return cached_df.copy(), cached_src
 
         if self.prefer_live and not force_simulated:
@@ -166,7 +185,7 @@ class MarketDataProvider:
         return df_sim, src
 
     def _try_fetch_live(self, inst: InstrumentInfo, bars: int) -> Optional[Tuple[pd.DataFrame, str]]:
-        """Attempt live public endpoints without failing if offline/blocked."""
+        """Multi-provider live waterfall matching global/Investing.com benchmarks."""
         if inst.asset_class in (AssetClass.VN_STOCK, AssetClass.VN_DERIVATIVE):
             df = self._fetch_vietstock_tv(inst.symbol, bars)
             if df is not None and len(df) >= 60:
@@ -175,30 +194,64 @@ class MarketDataProvider:
                 df_y = self._fetch_yahoo(inst.yahoo_ticker, bars)
                 if df_y is not None and len(df_y) >= 60:
                     return df_y, "yahoo_live"
-        elif inst.asset_class == AssetClass.CRYPTO:
+            return None
+
+        if inst.asset_class == AssetClass.CRYPTO:
             sym = inst.binance_symbol or inst.symbol
-            df_b = self._fetch_binance(sym, bars)
+            # 1. Binance Vision public market-data endpoint (no US geo-block)
+            df_bv = self._fetch_binance_host("https://data-api.binance.vision/api/v3/klines", sym, bars)
+            if df_bv is not None and len(df_bv) >= 60:
+                return df_bv, "binance_vision_live"
+            # 2. Primary Binance API
+            df_b = self._fetch_binance_host("https://api.binance.com/api/v3/klines", sym, bars)
             if df_b is not None and len(df_b) >= 60:
                 return df_b, "binance_live"
-        elif inst.yahoo_ticker:
+            # 3. Coinbase Exchange public OHLCV
+            cb_prod = COINBASE_PRODUCTS.get(sym)
+            if cb_prod:
+                df_cb = self._fetch_coinbase(cb_prod, bars)
+                if df_cb is not None and len(df_cb) >= 60:
+                    return df_cb, "coinbase_live"
+            # 4. Kraken public OHLCV
+            kr_pair = KRAKEN_PAIRS.get(sym)
+            if kr_pair:
+                df_kr = self._fetch_kraken(kr_pair, bars)
+                if df_kr is not None and len(df_kr) >= 60:
+                    return df_kr, "kraken_live"
+            # 5. Yahoo Finance (BTC-USD / ETH-USD / SOL-USD)
+            if inst.yahoo_ticker:
+                df_y = self._fetch_yahoo(inst.yahoo_ticker, bars)
+                if df_y is not None and len(df_y) >= 60:
+                    return df_y, "yahoo_live"
+            return None
+
+        # Commodities (Gold GC=F, WTI CL=F, Silver SI=F) & Forex (EURUSD=X, etc.)
+        if inst.yahoo_ticker:
             df_y = self._fetch_yahoo(inst.yahoo_ticker, bars)
             if df_y is not None and len(df_y) >= 60:
                 return df_y, "yahoo_live"
+        stooq_sym = STOOQ_SYMBOLS.get(inst.symbol)
+        if stooq_sym:
+            df_st = self._fetch_stooq(stooq_sym, bars)
+            if df_st is not None and len(df_st) >= 60:
+                return df_st, "stooq_live"
         return None
 
     def _fetch_vietstock_tv(self, symbol: str, bars: int) -> Optional[pd.DataFrame]:
-        """Query Vietstock's TradingView-compatible public history endpoint."""
         try:
             end_ts = int(time.time())
             start_ts = end_ts - int(bars * 1.6 * 86400)
-            url = "https://api.vietstock.vn/tvnew/history"
-            params = {
-                "symbol": symbol,
-                "resolution": "D",
-                "from": start_ts,
-                "to": end_ts,
+            headers = {
+                "User-Agent": self._ua,
+                "Referer": "https://finance.vietstock.vn/",
+                "Origin": "https://finance.vietstock.vn",
             }
-            resp = self._session.get(url, params=params, timeout=self.timeout_sec)
+            resp = self._session.get(
+                "https://api.vietstock.vn/tvnew/history",
+                params={"symbol": symbol, "resolution": "D", "from": start_ts, "to": end_ts},
+                headers=headers,
+                timeout=self.timeout_sec,
+            )
             if resp.status_code != 200:
                 return None
             payload = resp.json()
@@ -214,7 +267,6 @@ class MarketDataProvider:
                     "volume": pd.to_numeric(payload["v"], errors="coerce"),
                 }
             ).dropna()
-            # Vietstock TV sometimes reports VN stock prices in thousands (e.g. 27.9 -> 27,900)
             if symbol in ALL_INSTRUMENTS and ALL_INSTRUMENTS[symbol].asset_class == AssetClass.VN_STOCK:
                 if not df.empty and df["close"].median() < 1000:
                     for col in ("open", "high", "low", "close"):
@@ -223,11 +275,14 @@ class MarketDataProvider:
         except Exception:
             return None
 
-    def _fetch_binance(self, symbol: str, bars: int) -> Optional[pd.DataFrame]:
+    def _fetch_binance_host(self, url: str, symbol: str, bars: int) -> Optional[pd.DataFrame]:
         try:
-            url = "https://api.binance.com/api/v3/klines"
-            params = {"symbol": symbol, "interval": "1d", "limit": min(bars, 1000)}
-            resp = self._session.get(url, params=params, timeout=self.timeout_sec)
+            resp = self._session.get(
+                url,
+                params={"symbol": symbol, "interval": "1d", "limit": min(bars, 1000)},
+                headers={"User-Agent": self._ua},
+                timeout=self.timeout_sec,
+            )
             if resp.status_code != 200:
                 return None
             rows = resp.json()
@@ -236,7 +291,7 @@ class MarketDataProvider:
             df = pd.DataFrame(
                 [
                     {
-                        "date": datetime.utcfromtimestamp(r[0] / 1000).strftime("%Y-%m-%d"),
+                        "date": datetime.fromtimestamp(r[0] / 1000, tz=timezone.utc).strftime("%Y-%m-%d"),
                         "open": float(r[1]),
                         "high": float(r[2]),
                         "low": float(r[3]),
@@ -250,34 +305,135 @@ class MarketDataProvider:
         except Exception:
             return None
 
-    def _fetch_yahoo(self, ticker: str, bars: int) -> Optional[pd.DataFrame]:
+    def _fetch_coinbase(self, product_id: str, bars: int) -> Optional[pd.DataFrame]:
+        """Coinbase returns up to 300 daily candles: [time, low, high, open, close, volume]."""
         try:
-            rng = "2y" if bars > 200 else "1y"
-            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}"
-            params = {"range": rng, "interval": "1d"}
-            resp = self._session.get(url, params=params, timeout=self.timeout_sec)
+            resp = self._session.get(
+                f"https://api.exchange.coinbase.com/products/{product_id}/candles",
+                params={"granularity": 86400},
+                headers={"User-Agent": self._ua},
+                timeout=self.timeout_sec,
+            )
             if resp.status_code != 200:
                 return None
-            data = resp.json()
-            res = data["chart"]["result"][0]
-            ts_list = res["timestamp"]
-            quote = res["indicators"]["quote"][0]
+            rows = resp.json()
+            if not isinstance(rows, list) or not rows:
+                return None
+            rows_sorted = sorted(rows, key=lambda r: r[0])
+            df = pd.DataFrame(
+                [
+                    {
+                        "date": datetime.fromtimestamp(r[0], tz=timezone.utc).strftime("%Y-%m-%d"),
+                        "open": float(r[3]),
+                        "high": float(r[2]),
+                        "low": float(r[1]),
+                        "close": float(r[4]),
+                        "volume": float(r[5]),
+                    }
+                    for r in rows_sorted
+                ]
+            )
+            return df.tail(bars).reset_index(drop=True)
+        except Exception:
+            return None
+
+    def _fetch_kraken(self, pair: str, bars: int) -> Optional[pd.DataFrame]:
+        """Kraken daily OHLC: [time, open, high, low, close, vwap, volume, count]."""
+        try:
+            resp = self._session.get(
+                "https://api.kraken.com/0/public/OHLC",
+                params={"pair": pair, "interval": 1440},
+                headers={"User-Agent": self._ua},
+                timeout=self.timeout_sec,
+            )
+            if resp.status_code != 200:
+                return None
+            payload = resp.json()
+            if payload.get("error"):
+                return None
+            res = payload.get("result", {})
+            key = next((k for k in res if k != "last"), None)
+            if not key:
+                return None
+            df = pd.DataFrame(
+                [
+                    {
+                        "date": datetime.fromtimestamp(r[0], tz=timezone.utc).strftime("%Y-%m-%d"),
+                        "open": float(r[1]),
+                        "high": float(r[2]),
+                        "low": float(r[3]),
+                        "close": float(r[4]),
+                        "volume": float(r[6]),
+                    }
+                    for r in res[key]
+                ]
+            )
+            return df.tail(bars).reset_index(drop=True)
+        except Exception:
+            return None
+
+    def _fetch_yahoo(self, ticker: str, bars: int) -> Optional[pd.DataFrame]:
+        rng = "2y" if bars > 200 else "1y"
+        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+            try:
+                resp = self._session.get(
+                    f"https://{host}/v8/finance/chart/{ticker}",
+                    params={"range": rng, "interval": "1d"},
+                    headers={"User-Agent": self._ua},
+                    timeout=self.timeout_sec,
+                )
+                if resp.status_code != 200:
+                    continue
+                data = resp.json()
+                res = data["chart"]["result"][0]
+                ts_list = res["timestamp"]
+                quote = res["indicators"]["quote"][0]
+                vols = quote.get("volume") or [0] * len(ts_list)
+                df = pd.DataFrame(
+                    {
+                        "date": pd.to_datetime(ts_list, unit="s").strftime("%Y-%m-%d"),
+                        "open": pd.to_numeric(quote["open"], errors="coerce"),
+                        "high": pd.to_numeric(quote["high"], errors="coerce"),
+                        "low": pd.to_numeric(quote["low"], errors="coerce"),
+                        "close": pd.to_numeric(quote["close"], errors="coerce"),
+                        "volume": pd.to_numeric(vols, errors="coerce").fillna(0.0),
+                    }
+                ).dropna(subset=["open", "high", "low", "close"])
+                if not df.empty:
+                    return df.tail(bars).reset_index(drop=True)
+            except Exception:
+                continue
+        return None
+
+    def _fetch_stooq(self, stooq_symbol: str, bars: int) -> Optional[pd.DataFrame]:
+        """Public daily CSV OHLCV endpoint for Gold, Silver, WTI, and Forex."""
+        try:
+            resp = self._session.get(
+                "https://stooq.com/q/d/l/",
+                params={"s": stooq_symbol, "i": "d"},
+                headers={"User-Agent": self._ua},
+                timeout=self.timeout_sec,
+            )
+            if resp.status_code != 200 or "Date,Open,High,Low,Close" not in resp.text:
+                return None
+            raw = pd.read_csv(io.StringIO(resp.text))
+            if raw.empty:
+                return None
             df = pd.DataFrame(
                 {
-                    "date": pd.to_datetime(ts_list, unit="s").strftime("%Y-%m-%d"),
-                    "open": quote["open"],
-                    "high": quote["high"],
-                    "low": quote["low"],
-                    "close": quote["close"],
-                    "volume": quote.get("volume", [0] * len(ts_list)),
+                    "date": raw["Date"].astype(str),
+                    "open": pd.to_numeric(raw["Open"], errors="coerce"),
+                    "high": pd.to_numeric(raw["High"], errors="coerce"),
+                    "low": pd.to_numeric(raw["Low"], errors="coerce"),
+                    "close": pd.to_numeric(raw["Close"], errors="coerce"),
+                    "volume": pd.to_numeric(raw["Volume"], errors="coerce").fillna(0.0) if "Volume" in raw.columns else 0.0,
                 }
-            ).dropna()
+            ).dropna(subset=["open", "high", "low", "close"])
             return df.tail(bars).reset_index(drop=True)
         except Exception:
             return None
 
     def _generate_calibrated_ohlcv(self, inst: InstrumentInfo, bars: int) -> pd.DataFrame:
-        """Generate realistic multi-regime OHLCV bars calibrated to instrument microstructure."""
         digest = hashlib.sha256(inst.symbol.encode("utf-8")).hexdigest()
         seed = int(digest[:8], 16)
         rng = np.random.default_rng(seed)
@@ -286,22 +442,18 @@ class MarketDataProvider:
         daily_vol = inst.daily_vol
         base_price = inst.base_price
 
-        # Build multi-cycle market structure (accumulation -> trend -> pullback -> breakout)
-        # so quantitative strategies have rich realistic setups across the universe.
         t = np.arange(bars, dtype=float)
         cycle_phase = (seed % 360) * np.pi / 180.0
         macro_wave = 0.0008 * np.sin(2 * np.pi * t / 75.0 + cycle_phase)
         swing_wave = 0.0012 * np.sin(2 * np.pi * t / 28.0 + cycle_phase * 1.7)
         drift = 0.00045 if inst.category in ("Dẫn đầu lợi nhuận", "Safe Haven / Trú ẩn", "Crypto Benchmark") else 0.00025
 
-        # Inject occasional volatility clusters & breakouts
         shocks = np.zeros(bars)
         for idx in range(30, bars, 45):
             shocks[idx : min(idx + 4, bars)] = rng.normal(0.0, daily_vol * 0.85, size=min(4, bars - idx))
 
         noise = rng.normal(0.0, daily_vol, size=bars)
         returns = drift + macro_wave + swing_wave + noise + shocks
-
         if spec.daily_limit_pct > 0:
             returns = np.clip(returns, -spec.daily_limit_pct * 0.95, spec.daily_limit_pct * 0.95)
 
@@ -310,7 +462,6 @@ class MarketDataProvider:
         for i in range(1, bars):
             closes[i] = max(closes[i - 1] * (1.0 + returns[i]), spec.tick_size)
 
-        # Normalize final price near base_price scale while preserving realistic dynamics
         scale_factor = base_price / float(np.median(closes[-40:]))
         closes = closes * scale_factor
 
@@ -322,7 +473,6 @@ class MarketDataProvider:
         highs = np.maximum(opens, closes) * (1.0 + spread)
         lows = np.minimum(opens, closes) * (1.0 - spread * 0.95)
 
-        # Round to market tick size
         tick = spec.tick_size
         decimals = 4 if tick < 0.01 else (2 if tick < 1 else 0)
         opens = np.round(np.round(opens / tick) * tick, decimals)
@@ -330,7 +480,6 @@ class MarketDataProvider:
         lows = np.round(np.round(lows / tick) * tick, decimals)
         closes = np.round(np.round(closes / tick) * tick, decimals)
 
-        # Ensure high >= max(open, close) and low <= min(open, close)
         highs = np.maximum(highs, np.maximum(opens, closes))
         lows = np.minimum(lows, np.minimum(opens, closes))
 

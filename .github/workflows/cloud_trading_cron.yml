@@ -8,6 +8,15 @@ on:
     - cron: "15 7 * * 1-5"
     - cron: "0 14 * * 1-5"
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Chế độ chạy: trade (khớp lệnh trong giờ), prices_only (chỉ cập nhật giá/tín hiệu)"
+        required: false
+        default: "trade"
+        type: choice
+        options:
+          - trade
+          - prices_only
 
 permissions:
   contents: write
@@ -32,8 +41,13 @@ jobs:
       - name: Install lightweight dependencies
         run: pip install pandas numpy requests
 
-      - name: Fetch live Vietstock/Binance/Yahoo & Auto-Execute Signals
-        run: python cloud_sync.py
+      - name: Fetch live Vietstock/Binance/Coinbase/Yahoo/Stooq & Sync
+        run: |
+          if [ "${{ inputs.mode }}" = "prices_only" ]; then
+            python cloud_sync.py --prices-only
+          else
+            python cloud_sync.py
+          fi
 
       - name: Commit updated cloud state & CSV audit logs
         run: |

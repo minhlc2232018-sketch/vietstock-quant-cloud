@@ -175,6 +175,37 @@ def test_simulate_100m_vnd_across_all_asset_classes(tmp_path: Path, symbol: str)
     assert res["current_signal"]["consensus_status"] in {"VERIFIED_ENTRY", "WATCHLIST", "VETOED_CONFLICT", "BLOCKED_MACRO"}
 
 
+def test_crypto_and_commodity_live_fallbacks(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pandas as pd
+
+    sample_df = pd.DataFrame(
+        {
+            "date": [f"2026-10-{i:02d}" for i in range(1, 31)] + [f"2026-11-{i:02d}" for i in range(1, 31)],
+            "open": [100.0] * 60,
+            "high": [102.0] * 60,
+            "low": [98.0] * 60,
+            "close": [101.0] * 60,
+            "volume": [1000.0] * 60,
+        }
+    )
+
+    provider = MarketDataProvider(prefer_live=True)
+    # Force Binance hosts to return None (simulating HTTP 451 geo-block on US GitHub runners)
+    monkeypatch.setattr(provider, "_fetch_binance_host", lambda *a, **k: None)
+    monkeypatch.setattr(provider, "_fetch_coinbase", lambda *a, **k: sample_df.copy())
+    df_c, src_c = provider.get_ohlcv("BTCUSDT", bars=100)
+    assert src_c == "coinbase_live"
+    assert len(df_c) == 60
+
+    # Force Yahoo to return None for Gold -> must fall back to Stooq
+    provider2 = MarketDataProvider(prefer_live=True)
+    monkeypatch.setattr(provider2, "_fetch_yahoo", lambda *a, **k: None)
+    monkeypatch.setattr(provider2, "_fetch_stooq", lambda *a, **k: sample_df.copy())
+    df_g, src_g = provider2.get_ohlcv("XAUUSD", bars=100)
+    assert src_g == "stooq_live"
+    assert len(df_g) == 60
+
+
 def test_official_exchange_trading_hours_gate(tmp_path: Path) -> None:
     ict = timezone(timedelta(hours=7))
 

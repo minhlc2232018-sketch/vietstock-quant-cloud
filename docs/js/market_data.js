@@ -298,6 +298,74 @@ export function clearMemoryCache() {
   return count;
 }
 
+export const INVESTING_URLS = {
+  EURUSD: "https://www.investing.com/currencies/eur-usd",
+  USDJPY: "https://www.investing.com/currencies/usd-jpy",
+  GBPUSD: "https://www.investing.com/currencies/gbp-usd",
+  AUDUSD: "https://www.investing.com/currencies/aud-usd",
+  BTCUSDT: "https://www.investing.com/crypto/bitcoin",
+  ETHUSDT: "https://www.investing.com/crypto/ethereum",
+  SOLUSDT: "https://www.investing.com/crypto/solana",
+  XAUUSD: "https://www.investing.com/commodities/gold",
+  WTI: "https://www.investing.com/commodities/crude-oil",
+  XAGUSD: "https://www.investing.com/commodities/silver",
+};
+
+const COINBASE_PRODUCTS = {
+  BTCUSDT: "BTC-USD",
+  ETHUSDT: "ETH-USD",
+  SOLUSDT: "SOL-USD",
+};
+
+async function fetchBinanceKlinesHost(hostUrl, symbol, bars) {
+  try {
+    const url = `${hostUrl}?symbol=${encodeURIComponent(symbol)}&interval=1d&limit=${Math.min(bars, 360)}`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3500);
+    const resp = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!resp.ok) return null;
+    const raw = await resp.json();
+    if (!Array.isArray(raw) || raw.length < 60) return null;
+    return raw.map((r) => ({
+      date: new Date(r[0]).toISOString().slice(0, 10),
+      open: Number(r[1]),
+      high: Number(r[2]),
+      low: Number(r[3]),
+      close: Number(r[4]),
+      volume: Number(r[5]),
+    })).slice(-bars);
+  } catch (_) {
+    return null;
+  }
+}
+
+async function fetchCoinbaseCandles(productId, bars) {
+  try {
+    const url = `https://api.exchange.coinbase.com/products/${productId}/candles?granularity=86400`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3500);
+    const resp = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!resp.ok) return null;
+    const raw = await resp.json();
+    if (!Array.isArray(raw) || raw.length < 60) return null;
+    return raw
+      .sort((a, b) => a[0] - b[0])
+      .map((r) => ({
+        date: new Date(r[0] * 1000).toISOString().slice(0, 10),
+        open: Number(r[3]),
+        high: Number(r[2]),
+        low: Number(r[1]),
+        close: Number(r[4]),
+        volume: Number(r[5]),
+      }))
+      .slice(-bars);
+  } catch (_) {
+    return null;
+  }
+}
+
 export async function fetchOhlcvWeb(symbol, bars = 240, cloudDataCache = null) {
   pruneMemoryCache();
   const inst = inferInstrument(symbol);
@@ -307,37 +375,35 @@ export async function fetchOhlcvWeb(symbol, bars = 240, cloudDataCache = null) {
     return { rows: cached.rows, source: cached.source };
   }
 
-  // 1. Try direct browser CORS fetch for Binance Crypto
+  // 1. Multi-source live CORS fetch for Crypto (Binance Vision -> Binance -> Coinbase)
   if (inst.asset_class === "CRYPTO") {
-    try {
-      const url = `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(inst.symbol)}&interval=1d&limit=${Math.min(bars, 360)}`;
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 3500);
-      const resp = await fetch(url, { signal: ctrl.signal });
-      clearTimeout(timer);
-      if (resp.ok) {
-        const raw = await resp.json();
-        if (Array.isArray(raw) && raw.length >= 60) {
-          const rows = raw.map((r) => ({
-            date: new Date(r[0]).toISOString().slice(0, 10),
-            open: Number(r[1]),
-            high: Number(r[2]),
-            low: Number(r[3]),
-            close: Number(r[4]),
-            volume: Number(r[5]),
-          }));
-          const out = { rows: rows.slice(-bars), source: "binance_live_browser" };
-          _MEM_CACHE.set(cacheKey, { ...out, ts: Date.now() });
-          pruneMemoryCache();
-          return out;
-        }
+    const bvRows = await fetchBinanceKlinesHost("https://data-api.binance.vision/api/v3/klines", inst.symbol, bars);
+    if (bvRows) {
+      const out = { rows: bvRows, source: "binance_vision_live" };
+      _MEM_CACHE.set(cacheKey, { ...out, ts: Date.now() });
+      pruneMemoryCache();
+      return out;
+    }
+    const bRows = await fetchBinanceKlinesHost("https://api.binance.com/api/v3/klines", inst.symbol, bars);
+    if (bRows) {
+      const out = { rows: bRows, source: "binance_live_browser" };
+      _MEM_CACHE.set(cacheKey, { ...out, ts: Date.now() });
+      pruneMemoryCache();
+      return out;
+    }
+    const cbProd = COINBASE_PRODUCTS[inst.symbol];
+    if (cbProd) {
+      const cbRows = await fetchCoinbaseCandles(cbProd, bars);
+      if (cbRows) {
+        const out = { rows: cbRows, source: "coinbase_live_browser" };
+        _MEM_CACHE.set(cacheKey, { ...out, ts: Date.now() });
+        pruneMemoryCache();
+        return out;
       }
-    } catch (_) {
-      // Fallback below
     }
   }
 
-  // 2. Try cloud-synced OHLCV from GitHub Actions (`docs/data/cloud_state.json`)
+  // 2. Cloud-synced OHLCV from GitHub Actions (`vietstock_live`, `yahoo_live`, `stooq_live`, `binance_vision_live`, `coinbase_live`, `kraken_live`)
   if (cloudDataCache?.ohlcv_cache?.[inst.symbol]?.length >= 60) {
     const out = {
       rows: cloudDataCache.ohlcv_cache[inst.symbol].slice(-bars),

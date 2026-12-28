@@ -3,6 +3,7 @@ import {
   GLOBAL_MULTI_ASSET_UNIVERSE,
   GLOBAL_QUANT_METHODS,
   HISTORICAL_CRISES,
+  INVESTING_URLS,
   MARKET_SPECS,
   VN_SECTOR_WATCHLIST,
   clearMemoryCache,
@@ -383,6 +384,11 @@ function renderWatchlist() {
   // Desktop Global table
   document.getElementById("global-universe-body").innerHTML = gFiltered.map((item) => {
     const sc = sMap[item.symbol];
+    const mOpen = checkMarketOpenJS(item.asset_class).is_open;
+    const mTag = mOpen ? "" : ' <span class="badge b-block">⛔ Ngoài giờ</span>';
+    const srcTag = sc?.data_source ? `<br><small style="color:var(--cyan);">${sc.data_source}</small>` : "";
+    const invUrl = INVESTING_URLS[item.symbol];
+    const invLink = invUrl ? ` <a href="${invUrl}" target="_blank" rel="noopener noreferrer" style="font-size:11px; color:#67e8f9;">Investing ↗</a>` : "";
     const dec = item.asset_class === "FOREX" ? 4 : 2;
     const px = sc ? fmtNum(sc.price, dec) : fmtNum(item.base_price, dec);
     const levels = sc
@@ -392,10 +398,10 @@ function renderWatchlist() {
       : "—";
     return `
       <tr>
-        <td><span class="badge b-value">${assetClassLabel(item.asset_class)}</span></td>
-        <td><strong>${item.symbol}</strong><br><small style="color:var(--muted)">${item.exchange}</small></td>
+        <td><span class="badge b-value">${assetClassLabel(item.asset_class)}</span>${mTag}</td>
+        <td><strong>${item.symbol}</strong><br><small style="color:var(--muted)">${item.exchange}</small>${invLink}</td>
         <td><strong>${item.name}</strong><br><small style="color:var(--muted)">${item.rationale}</small></td>
-        <td class="num"><strong>${px}</strong></td>
+        <td class="num"><strong>${px}</strong>${srcTag}</td>
         <td>${sc ? actionBadge(sc.action) + " " + sc.direction : actionBadge(null)}</td>
         <td>${consensusBadge(sc)}</td>
         <td>${levels}</td>
@@ -407,14 +413,18 @@ function renderWatchlist() {
   // Mobile Global cards
   document.getElementById("global-universe-cards").innerHTML = gFiltered.map((item) => {
     const sc = sMap[item.symbol];
+    const mOpen = checkMarketOpenJS(item.asset_class).is_open;
+    const mTag = mOpen ? "" : ' <span class="badge b-block">⛔ Ngoài giờ</span>';
+    const invUrl = INVESTING_URLS[item.symbol];
+    const invBtn = invUrl ? `<a class="btn btn-sm" href="${invUrl}" target="_blank" rel="noopener noreferrer" style="justify-content:center;">Investing ↗</a>` : "";
     const dec = item.asset_class === "FOREX" ? 4 : 2;
     const px = sc ? fmtNum(sc.price, dec) : fmtNum(item.base_price, dec);
     return `
       <div class="asset-card">
         <div class="asset-card-top">
           <div>
-            <strong style="font-size:15px;">${item.symbol}</strong> <span class="badge b-value">${assetClassLabel(item.asset_class)}</span>
-            <div style="font-size:11px; color:var(--muted); margin-top:2px;">${item.name}</div>
+            <strong style="font-size:15px;">${item.symbol}</strong> <span class="badge b-value">${assetClassLabel(item.asset_class)}</span>${mTag}
+            <div style="font-size:11px; color:var(--muted); margin-top:2px;">${item.name} ${sc?.data_source ? "· " + sc.data_source : ""}</div>
           </div>
           <div style="text-align:right;" class="num">
             <strong style="font-size:15px;">${px}</strong>
@@ -426,7 +436,10 @@ function renderWatchlist() {
           <div><span style="color:var(--muted);">SL</span><br><strong class="neg">${sc ? fmtNum(sc.stop_loss, dec) : "—"}</strong></div>
           <div><span style="color:var(--muted);">TP1</span><br><strong class="pos">${sc ? fmtNum(sc.take_profit_1, dec) : "—"}</strong></div>
         </div>
-        <button class="btn btn-primary btn-sm sim-trigger" data-sym="${item.symbol}" style="justify-content:center; width:100%;">🎯 Mô phỏng 100 Triệu (${item.symbol})</button>
+        <div style="display:flex; gap:6px;">
+          <button class="btn btn-primary btn-sm sim-trigger" data-sym="${item.symbol}" style="justify-content:center; flex:1;">🎯 Mô phỏng 100Tr</button>
+          ${invBtn}
+        </div>
       </div>
     `;
   }).join("");

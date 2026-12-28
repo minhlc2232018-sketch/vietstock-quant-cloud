@@ -26,47 +26,111 @@ if __package__ in (None, ""):
         _spec.loader.exec_module(_mod)
     __package__ = "trading_system"
 
-from .config import GLOBAL_MULTI_ASSET_UNIVERSE, VN_SECTOR_WATCHLIST
+from .config import DEFAULT_CAPITAL_VND, GLOBAL_MULTI_ASSET_UNIVERSE, VN_SECTOR_WATCHLIST
 from .data_provider import MarketDataProvider
 from .database import TradingDatabase
+from .indicators import compute_indicators
 from .macro_intel import build_macro_snapshot
 from .market_hours import get_all_market_statuses
 from .simulator import run_auto_scan_and_execute
+from .strategies import evaluate_signal
 
 
 DOCS_DATA_PATH = Path(__file__).resolve().parent / "docs" / "data" / "cloud_state.json"
 
 
-def build_cloud_state(force_simulated: bool = False, reset_all: bool = False) -> Dict[str, Any]:
+def build_cloud_state(
+    force_simulated: bool = False,
+    reset_all: bool = False,
+    prices_only: bool = False,
+) -> Dict[str, Any]:
     provider = MarketDataProvider(prefer_live=not force_simulated)
     db = TradingDatabase()
     vn_tz = timezone(timedelta(hours=7))
     now_ict = datetime.now(vn_tz)
+    updated_at = now_ict.strftime("%Y-%m-%d %H:%M:%S ICT")
 
     if reset_all:
         db.reset_all_data()
-        macro_clean = build_macro_snapshot(scan_rows=None, prefer_live=not force_simulated)
+
+    # Step 1: Macro & geopolitical intelligence
+    macro_pre = build_macro_snapshot(scan_rows=None, prefer_live=not force_simulated)
+
+    market_statuses = get_all_market_statuses(now_ict)
+    ohlcv_cache: Dict[str, Any] = {}
+    sources: Dict[str, str] = {}
+
+    if reset_all or prices_only:
+        # Refresh live market prices & read-only signals WITHOUT executing any orders
+        universe = VN_SECTOR_WATCHLIST + GLOBAL_MULTI_ASSET_UNIVERSE
+        scan_rows = []
+        for inst in universe:
+            df, src = provider.get_ohlcv(inst.symbol, bars=200, force_simulated=force_simulated)
+            ohlcv_cache[inst.symbol] = df.tail(160).to_dict(orient="records")
+            sources[inst.symbol] = src
+            ind = compute_indicators(df)
+            sig = evaluate_signal(inst, ind, capital_vnd=DEFAULT_CAPITAL_VND, idx=-1, macro_context=macro_pre)
+            m_stat = market_statuses[inst.asset_class.value]
+            scan_rows.append(
+                {
+                    "symbol": inst.symbol,
+                    "name": inst.name,
+                    "asset_class": inst.asset_class.value,
+                    "sector": inst.sector,
+                    "category": inst.category,
+                    "price": sig.price,
+                    "regime": sig.regime.value,
+                    "action": sig.action.value,
+                    "direction": sig.direction,
+                    "confidence": sig.confidence,
+                    "composite_score": sig.composite_score,
+                    "entry_price": sig.entry_price,
+                    "entry_zone_low": sig.entry_zone_low,
+                    "entry_zone_high": sig.entry_zone_high,
+                    "stop_loss": sig.stop_loss,
+                    "take_profit_1": sig.take_profit_1,
+                    "take_profit_2": sig.take_profit_2,
+                    "risk_reward": sig.risk_reward,
+                    "agreement_count": sig.agreement_count,
+                    "total_pillars": sig.total_pillars,
+                    "consensus_status": sig.consensus_status,
+                    "veto_flags": sig.veto_flags,
+                    "sub_scores": sig.sub_scores,
+                    "reasons": sig.reasons,
+                    "data_source": src,
+                    "market_open": bool(m_stat["is_open"]),
+                    "market_session": str(m_stat["session_name"]),
+                    "next_open": str(m_stat["next_open"]),
+                }
+            )
+        macro_final = build_macro_snapshot(scan_rows=scan_rows, prefer_live=not force_simulated)
+        prev_reset = updated_at
+        if not reset_all and DOCS_DATA_PATH.exists():
+            try:
+                prev_reset = json.loads(DOCS_DATA_PATH.read_text(encoding="utf-8")).get("reset_epoch", updated_at)
+            except Exception:
+                prev_reset = updated_at
+        provider.clear_cache()
+        gc.collect()
         payload = {
-            "reset_epoch": now_ict.isoformat(),
-            "updated_at": now_ict.strftime("%Y-%m-%d %H:%M:%S ICT"),
-            "dominant_regime": "NEUTRAL_CAUTIOUS",
-            "total_scanned": 0,
-            "market_statuses": get_all_market_statuses(now_ict),
-            "macro_intel": macro_clean,
-            "latest_scan": [],
-            "positions": [],
-            "orders": [],
-            "sources": {},
-            "ohlcv_cache": {},
+            "reset_epoch": prev_reset,
+            "updated_at": updated_at,
+            "dominant_regime": macro_final["macro_regime"],
+            "total_scanned": len(scan_rows),
+            "blocked_out_of_hours_count": 0,
+            "market_statuses": market_statuses,
+            "macro_intel": macro_final,
+            "latest_scan": sorted(scan_rows, key=lambda x: x["confidence"], reverse=True),
+            "positions": [] if reset_all else db.get_positions(),
+            "orders": [] if reset_all else db.get_orders(limit=80),
+            "sources": sources,
+            "ohlcv_cache": ohlcv_cache,
         }
         DOCS_DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
         DOCS_DATA_PATH.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         return payload
 
-    # Step 1: Build live macro & geopolitical intelligence first to gate signals
-    macro_pre = build_macro_snapshot(scan_rows=None, prefer_live=not force_simulated)
-
-    # Step 2: Run 42-asset cross-validated scanner with strict exchange trading-hours gate
+    # Full trading scan (respecting official exchange trading hours)
     scan_res = run_auto_scan_and_execute(
         capital_per_trade_vnd=100_000_000.0,
         min_confidence=55.0,
@@ -76,36 +140,26 @@ def build_cloud_state(force_simulated: bool = False, reset_all: bool = False) ->
         macro_context=macro_pre,
         now_dt=now_ict,
     )
+    macro_final = build_macro_snapshot(scan_rows=scan_res["scan_results"], prefer_live=not force_simulated)
 
-    # Step 3: Enrich macro snapshot with actual internal cross-asset breadth
-    macro_final = build_macro_snapshot(
-        scan_rows=scan_res["scan_results"],
-        prefer_live=not force_simulated,
-    )
-
-    # Step 4: Store compact 160-bar OHLCV cache for lean web/mobile bandwidth
-    ohlcv_cache: Dict[str, Any] = {}
-    sources: Dict[str, str] = {}
     for inst in VN_SECTOR_WATCHLIST + GLOBAL_MULTI_ASSET_UNIVERSE:
         df, src = provider.get_ohlcv(inst.symbol, bars=200, force_simulated=force_simulated)
         ohlcv_cache[inst.symbol] = df.tail(160).to_dict(orient="records")
         sources[inst.symbol] = src
 
-    # Preserve reset_epoch if present
-    prev_reset = ""
+    prev_reset = updated_at
     if DOCS_DATA_PATH.exists():
         try:
-            prev_reset = json.loads(DOCS_DATA_PATH.read_text(encoding="utf-8")).get("reset_epoch", "")
+            prev_reset = json.loads(DOCS_DATA_PATH.read_text(encoding="utf-8")).get("reset_epoch", updated_at)
         except Exception:
-            prev_reset = ""
+            prev_reset = updated_at
 
     db.prune_old_records(max_sims=100, max_orders=300)
     provider.clear_cache()
     gc.collect()
 
-    updated_at = now_ict.strftime("%Y-%m-%d %H:%M:%S ICT")
     payload = {
-        "reset_epoch": prev_reset or updated_at,
+        "reset_epoch": prev_reset,
         "updated_at": updated_at,
         "dominant_regime": scan_res["dominant_regime"],
         "total_scanned": scan_res["total_scanned"],
@@ -118,30 +172,24 @@ def build_cloud_state(force_simulated: bool = False, reset_all: bool = False) ->
         "sources": sources,
         "ohlcv_cache": ohlcv_cache,
     }
-
     DOCS_DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
-    DOCS_DATA_PATH.write_text(
-        json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-        encoding="utf-8",
-    )
+    DOCS_DATA_PATH.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     return payload
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Sync Vietstock Quant state for GitHub Pages")
     parser.add_argument("--offline", action="store_true", help="Force calibrated offline data")
-    parser.add_argument("--reset", action="store_true", help="Wipe all existing data and start fresh from zero")
+    parser.add_argument("--reset", action="store_true", help="Wipe orders/positions/DB and keep fresh live price feeds")
+    parser.add_argument("--prices-only", action="store_true", help="Refresh live prices & signals without executing orders")
     args = parser.parse_args()
-    res = build_cloud_state(force_simulated=args.offline, reset_all=args.reset)
-    if args.reset:
-        print(f"ALL DATA RESET cleanly at {res['updated_at']} -> {DOCS_DATA_PATH}")
-    else:
-        macro = res["macro_intel"]
-        print(
-            f"Cloud state written to {DOCS_DATA_PATH} | Scanned: {res['total_scanned']} | "
-            f"Blocked(OOH): {res['blocked_out_of_hours_count']} | "
-            f"Macro: {macro['macro_regime']} ({macro['crisis_probability_score']}/100) | Updated: {res['updated_at']}"
-        )
+    res = build_cloud_state(force_simulated=args.offline, reset_all=args.reset, prices_only=args.prices_only)
+    from collections import Counter
+    src_counts = dict(Counter(res["sources"].values()))
+    print(
+        f"Cloud state written -> Scanned: {res['total_scanned']} | Orders: {len(res['orders'])} | "
+        f"Sources: {src_counts} | Updated: {res['updated_at']}"
+    )
 
 
 if __name__ == "__main__":
