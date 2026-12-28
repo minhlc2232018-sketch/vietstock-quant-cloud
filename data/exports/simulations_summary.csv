@@ -1,3 +1,1 @@
-﻿id,created_at,symbol,asset_class,initial_capital_vnd,final_capital_vnd,net_profit_vnd,roi_pct,total_trades,win_rate_pct,profit_factor,max_drawdown_pct,sharpe_ratio,data_source
-2,2026-12-28 07:36:45,VN30F1M,VN_DERIVATIVE,100000000.0,96294266.0,-3705734.0,-3.71,7,42.9,0.69,15.09,-0.13,calibrated_simulation
-1,2026-12-28 07:36:43,HPG,VN_STOCK,100000000.0,105692850.0,5692850.0,5.69,6,83.3,12.35,2.15,1.63,calibrated_simulation
+﻿empty

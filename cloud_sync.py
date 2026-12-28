@@ -30,20 +30,43 @@ from .config import GLOBAL_MULTI_ASSET_UNIVERSE, VN_SECTOR_WATCHLIST
 from .data_provider import MarketDataProvider
 from .database import TradingDatabase
 from .macro_intel import build_macro_snapshot
+from .market_hours import get_all_market_statuses
 from .simulator import run_auto_scan_and_execute
 
 
 DOCS_DATA_PATH = Path(__file__).resolve().parent / "docs" / "data" / "cloud_state.json"
 
 
-def build_cloud_state(force_simulated: bool = False) -> Dict[str, Any]:
+def build_cloud_state(force_simulated: bool = False, reset_all: bool = False) -> Dict[str, Any]:
     provider = MarketDataProvider(prefer_live=not force_simulated)
     db = TradingDatabase()
+    vn_tz = timezone(timedelta(hours=7))
+    now_ict = datetime.now(vn_tz)
+
+    if reset_all:
+        db.reset_all_data()
+        macro_clean = build_macro_snapshot(scan_rows=None, prefer_live=not force_simulated)
+        payload = {
+            "reset_epoch": now_ict.isoformat(),
+            "updated_at": now_ict.strftime("%Y-%m-%d %H:%M:%S ICT"),
+            "dominant_regime": "NEUTRAL_CAUTIOUS",
+            "total_scanned": 0,
+            "market_statuses": get_all_market_statuses(now_ict),
+            "macro_intel": macro_clean,
+            "latest_scan": [],
+            "positions": [],
+            "orders": [],
+            "sources": {},
+            "ohlcv_cache": {},
+        }
+        DOCS_DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
+        DOCS_DATA_PATH.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        return payload
 
     # Step 1: Build live macro & geopolitical intelligence first to gate signals
     macro_pre = build_macro_snapshot(scan_rows=None, prefer_live=not force_simulated)
 
-    # Step 2: Run 42-asset cross-validated scanner with macro context
+    # Step 2: Run 42-asset cross-validated scanner with strict exchange trading-hours gate
     scan_res = run_auto_scan_and_execute(
         capital_per_trade_vnd=100_000_000.0,
         min_confidence=55.0,
@@ -51,6 +74,7 @@ def build_cloud_state(force_simulated: bool = False) -> Dict[str, Any]:
         db=db,
         force_simulated=force_simulated,
         macro_context=macro_pre,
+        now_dt=now_ict,
     )
 
     # Step 3: Enrich macro snapshot with actual internal cross-asset breadth
@@ -67,18 +91,26 @@ def build_cloud_state(force_simulated: bool = False) -> Dict[str, Any]:
         ohlcv_cache[inst.symbol] = df.tail(160).to_dict(orient="records")
         sources[inst.symbol] = src
 
-    # Auto-cleanup old DB records & in-memory cache
+    # Preserve reset_epoch if present
+    prev_reset = ""
+    if DOCS_DATA_PATH.exists():
+        try:
+            prev_reset = json.loads(DOCS_DATA_PATH.read_text(encoding="utf-8")).get("reset_epoch", "")
+        except Exception:
+            prev_reset = ""
+
     db.prune_old_records(max_sims=100, max_orders=300)
     provider.clear_cache()
     gc.collect()
 
-    vn_tz = timezone(timedelta(hours=7))
-    updated_at = datetime.now(vn_tz).strftime("%Y-%m-%d %H:%M:%S ICT")
-
+    updated_at = now_ict.strftime("%Y-%m-%d %H:%M:%S ICT")
     payload = {
+        "reset_epoch": prev_reset or updated_at,
         "updated_at": updated_at,
         "dominant_regime": scan_res["dominant_regime"],
         "total_scanned": scan_res["total_scanned"],
+        "blocked_out_of_hours_count": scan_res["blocked_out_of_hours_count"],
+        "market_statuses": scan_res["market_statuses"],
         "macro_intel": macro_final,
         "latest_scan": scan_res["scan_results"],
         "positions": db.get_positions(),
@@ -98,13 +130,18 @@ def build_cloud_state(force_simulated: bool = False) -> Dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Sync Vietstock Quant state for GitHub Pages")
     parser.add_argument("--offline", action="store_true", help="Force calibrated offline data")
+    parser.add_argument("--reset", action="store_true", help="Wipe all existing data and start fresh from zero")
     args = parser.parse_args()
-    res = build_cloud_state(force_simulated=args.offline)
-    macro = res["macro_intel"]
-    print(
-        f"Cloud state written to {DOCS_DATA_PATH} | Scanned: {res['total_scanned']} | "
-        f"Macro: {macro['macro_regime']} ({macro['crisis_probability_score']}/100) | Updated: {res['updated_at']}"
-    )
+    res = build_cloud_state(force_simulated=args.offline, reset_all=args.reset)
+    if args.reset:
+        print(f"ALL DATA RESET cleanly at {res['updated_at']} -> {DOCS_DATA_PATH}")
+    else:
+        macro = res["macro_intel"]
+        print(
+            f"Cloud state written to {DOCS_DATA_PATH} | Scanned: {res['total_scanned']} | "
+            f"Blocked(OOH): {res['blocked_out_of_hours_count']} | "
+            f"Macro: {macro['macro_regime']} ({macro['crisis_probability_score']}/100) | Updated: {res['updated_at']}"
+        )
 
 
 if __name__ == "__main__":

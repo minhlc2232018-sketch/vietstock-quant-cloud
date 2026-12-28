@@ -4,6 +4,8 @@ import asyncio
 import json
 from pathlib import Path
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from trading_system.config import (
@@ -17,6 +19,7 @@ from trading_system.data_provider import MarketDataProvider, infer_instrument
 from trading_system.database import TradingDatabase
 from trading_system.indicators import compute_indicators
 from trading_system.macro_intel import build_macro_snapshot
+from trading_system.market_hours import check_market_open
 from trading_system.simulator import run_auto_scan_and_execute, simulate_100m_vnd
 from trading_system.strategies import MarketRegime, detect_market_regime, evaluate_signal
 
@@ -172,15 +175,77 @@ def test_simulate_100m_vnd_across_all_asset_classes(tmp_path: Path, symbol: str)
     assert res["current_signal"]["consensus_status"] in {"VERIFIED_ENTRY", "WATCHLIST", "VETOED_CONFLICT", "BLOCKED_MACRO"}
 
 
+def test_official_exchange_trading_hours_gate(tmp_path: Path) -> None:
+    ict = timezone(timedelta(hours=7))
+
+    # Monday 2026-12-28 08:25 ICT: VN Stock & VN30F CLOSED; FX/Commodity/Crypto OPEN
+    mon_0825 = datetime(2026, 12, 28, 8, 25, tzinfo=ict)
+    assert check_market_open(AssetClass.VN_STOCK, mon_0825)["is_open"] is False
+    assert check_market_open(AssetClass.VN_DERIVATIVE, mon_0825)["is_open"] is False
+    assert check_market_open(AssetClass.FOREX, mon_0825)["is_open"] is True
+    assert check_market_open(AssetClass.COMMODITY, mon_0825)["is_open"] is True
+    assert check_market_open(AssetClass.CRYPTO, mon_0825)["is_open"] is True
+
+    # Monday 08:50 ICT: VN30F ATO open, HOSE/HNX still closed until 09:00
+    mon_0850 = datetime(2026, 12, 28, 8, 50, tzinfo=ict)
+    assert check_market_open(AssetClass.VN_DERIVATIVE, mon_0850)["is_open"] is True
+    assert check_market_open(AssetClass.VN_STOCK, mon_0850)["is_open"] is False
+
+    # Monday 12:00 ICT: Lunch break CLOSED for VN Stock & VN30F
+    mon_1200 = datetime(2026, 12, 28, 12, 0, tzinfo=ict)
+    assert check_market_open(AssetClass.VN_STOCK, mon_1200)["is_open"] is False
+    assert check_market_open(AssetClass.VN_DERIVATIVE, mon_1200)["is_open"] is False
+
+    # Monday 10:00 ICT: VN Stock & VN30F OPEN
+    mon_1000 = datetime(2026, 12, 28, 10, 0, tzinfo=ict)
+    assert check_market_open(AssetClass.VN_STOCK, mon_1000)["is_open"] is True
+    assert check_market_open(AssetClass.VN_DERIVATIVE, mon_1000)["is_open"] is True
+
+    # Tuesday 05:30 ICT: CME Commodity daily maintenance break
+    tue_0530 = datetime(2026, 12, 29, 5, 30, tzinfo=ict)
+    assert check_market_open(AssetClass.COMMODITY, tue_0530)["is_open"] is False
+
+    # Saturday 10:00 ICT: Everything CLOSED except Crypto 24/7
+    sat_1000 = datetime(2026, 12, 26, 10, 0, tzinfo=ict)
+    assert check_market_open(AssetClass.VN_STOCK, sat_1000)["is_open"] is False
+    assert check_market_open(AssetClass.VN_DERIVATIVE, sat_1000)["is_open"] is False
+    assert check_market_open(AssetClass.FOREX, sat_1000)["is_open"] is False
+    assert check_market_open(AssetClass.COMMODITY, sat_1000)["is_open"] is False
+    assert check_market_open(AssetClass.CRYPTO, sat_1000)["is_open"] is True
+
+    # Verify auto-scan executes ZERO non-crypto orders on Saturday
+    db = TradingDatabase(tmp_path / "sat_scan.db")
+    provider = MarketDataProvider(prefer_live=False)
+    run_auto_scan_and_execute(
+        capital_per_trade_vnd=100_000_000.0,
+        min_confidence=30.0,
+        provider=provider,
+        db=db,
+        force_simulated=True,
+        now_dt=sat_1000,
+    )
+    for o in db.get_orders():
+        assert o["asset_class"] == "CRYPTO", f"Order executed while exchange closed: {o}"
+
+    # Verify reset_all_data completely wipes tables
+    db.reset_all_data()
+    assert db.get_orders() == []
+    assert db.get_positions() == []
+    assert db.get_latest_scan() == []
+    assert db.get_simulations() == []
+
+
 def test_auto_scan_and_execute_persists_orders_and_positions(tmp_path: Path) -> None:
     db = TradingDatabase(tmp_path / "test_scan.db")
     provider = MarketDataProvider(prefer_live=False)
+    ict = timezone(timedelta(hours=7))
     res = run_auto_scan_and_execute(
         capital_per_trade_vnd=100_000_000.0,
         min_confidence=48.0,
         provider=provider,
         db=db,
         force_simulated=True,
+        now_dt=datetime(2026, 12, 28, 10, 0, tzinfo=ict),
     )
     assert res["total_scanned"] == 42
     assert len(db.get_latest_scan()) == 42

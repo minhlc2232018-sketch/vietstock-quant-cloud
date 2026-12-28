@@ -9,8 +9,9 @@ import {
   pruneMemoryCache,
 } from "./market_data.js";
 import { runBrowserAutoScanJS, simulate100MVndJS } from "./quant_engine.js";
+import { checkMarketOpenJS, getAllMarketStatusesJS } from "./market_hours.js";
 
-const STORAGE_KEY = "vq_pro_state_v2";
+const STORAGE_KEY = "vq_pro_state_v3";
 const PW_HASH_KEY = "vq_pro_pw_hash_v1";
 const AUTH_SESSION_KEY = "vq_pro_auth_ok";
 const MAX_ORDERS_STORED = 60;
@@ -18,6 +19,7 @@ const AUTO_LOCK_MS = 15 * 60 * 1000;
 
 let appState = {
   cloudCache: null,
+  reset_epoch: "",
   macro_intel: null,
   latest_scan: [],
   positions: [],
@@ -73,12 +75,14 @@ function autoCleanCache(manual = false) {
   let freedBytes = 0;
   const beforeBytes = getStorageBytes();
 
-  // 1. Remove legacy/stale keys from older schema versions
+  // 1. Remove legacy/stale keys from older schema versions (wipes old pre-reset data cleanly)
   try {
     const staleKeys = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i) || "";
-      if (k.startsWith("vietstock_quant_") && k !== STORAGE_KEY) staleKeys.push(k);
+      if ((k.startsWith("vietstock_quant_") || k.startsWith("vq_pro_state_")) && k !== STORAGE_KEY) {
+        staleKeys.push(k);
+      }
     }
     staleKeys.forEach((k) => localStorage.removeItem(k));
   } catch (_) {}
@@ -131,6 +135,7 @@ function saveLocal() {
       positions: (appState.positions || []).slice(0, 40),
       orders: (appState.orders || []).slice(0, MAX_ORDERS_STORED),
       macro_intel: appState.macro_intel,
+      reset_epoch: appState.reset_epoch || "",
       last_sync: appState.last_sync,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(compactPayload));
@@ -160,12 +165,16 @@ async function loadCloudState(forceReplace = false) {
       appState.cloudCache = cloud;
       appState.macro_intel = cloud.macro_intel || null;
       const local = loadLocal();
-      if (forceReplace || !local || !local.orders?.length) {
+      const cloudResetEpoch = cloud.reset_epoch || "";
+      const needsReset = Boolean(cloudResetEpoch && local?.reset_epoch !== cloudResetEpoch);
+      if (forceReplace || needsReset || !local) {
+        appState.reset_epoch = cloudResetEpoch;
         appState.latest_scan = cloud.latest_scan || [];
         appState.positions = cloud.positions || [];
         appState.orders = cloud.orders || [];
         appState.last_sync = cloud.updated_at || "GitHub Cloud";
       } else {
+        appState.reset_epoch = local.reset_epoch || cloudResetEpoch;
         appState.latest_scan = local.latest_scan?.length ? local.latest_scan : cloud.latest_scan || [];
         appState.positions = local.positions?.length ? local.positions : cloud.positions || [];
         appState.orders = local.orders?.length ? local.orders : cloud.orders || [];
@@ -236,7 +245,28 @@ function macroBadgeClass(regime) {
   return "";
 }
 
+function renderMarketHoursBar() {
+  const bar = document.getElementById("market-hours-bar");
+  if (!bar) return;
+  const statuses = getAllMarketStatusesJS(new Date());
+  const shortLabels = {
+    VN_STOCK: "HOSE/HNX",
+    VN_DERIVATIVE: "VN30F",
+    FOREX: "Forex",
+    COMMODITY: "Hàng hóa",
+    CRYPTO: "Crypto",
+  };
+  const pills = Object.entries(statuses).map(([k, s]) => {
+    const cls = s.is_open ? "ok-pill" : "danger-pill";
+    const icon = s.is_open ? "🟢" : "⛔";
+    return `<span class="status-pill ${cls}" title="${s.session_name} | ${s.hours_rule} | Mở tiếp: ${s.next_open}">${icon} ${shortLabels[k]}: ${s.is_open ? "Mở" : "Đóng"}</span>`;
+  }).join("");
+  const clock = statuses.VN_STOCK.checked_at_ict;
+  bar.innerHTML = `<div style="font-size:11.5px; color:var(--muted); font-weight:700;">🕒 Giờ sàn (${clock}) — Chỉ khớp lệnh trong giờ quy định:</div><div style="display:flex; flex-wrap:wrap; gap:6px;">${pills}</div>`;
+}
+
 function renderAll() {
+  renderMarketHoursBar();
   renderOverviewKPIs();
   renderWatchlist();
   renderMacroTab();
@@ -298,6 +328,8 @@ function renderWatchlist() {
   // Desktop VN table
   document.getElementById("vn-watchlist-body").innerHTML = vnFiltered.map((item) => {
     const sc = sMap[item.symbol];
+    const mOpen = checkMarketOpenJS(item.asset_class).is_open;
+    const mTag = mOpen ? "" : ' <span class="badge b-block">⛔ Ngoài giờ</span>';
     const px = sc ? fmtNum(sc.price, 0) : fmtNum(item.base_price, 0);
     const levels = sc
       ? sc.action === "HOLD"
@@ -308,7 +340,7 @@ function renderWatchlist() {
       <tr>
         <td><strong>${item.sector}</strong></td>
         <td><strong>${item.symbol}</strong><br><small style="color:var(--muted)">${item.exchange}</small></td>
-        <td>${categoryBadge(item.category)}<br><small style="color:var(--muted)">${item.name}</small></td>
+        <td>${categoryBadge(item.category)}${mTag}<br><small style="color:var(--muted)">${item.name}</small></td>
         <td class="num"><strong>${px} đ</strong><br>${sc ? actionBadge(sc.action) : actionBadge(null)}</td>
         <td>${consensusBadge(sc)}</td>
         <td class="num"><small>PE ${item.pe_ratio} · PB ${item.pb_ratio}<br>ROE ${item.roe_pct}%</small></td>
@@ -581,7 +613,7 @@ function renderMacroTab() {
 }
 
 async function handleAutoScan() {
-  const res = await runBrowserAutoScanJS(appState.positions, appState.cloudCache, 55);
+  const res = await runBrowserAutoScanJS(appState.positions, appState.cloudCache, 55, new Date());
   appState.latest_scan = res.scan_results;
   appState.positions = res.positions;
   appState.orders = [...res.new_orders, ...(appState.orders || [])].slice(0, MAX_ORDERS_STORED);
@@ -589,7 +621,12 @@ async function handleAutoScan() {
   autoCleanCache(false);
   renderAll();
   const verified = res.scan_results.filter((s) => s.consensus_status === "VERIFIED_ENTRY").length;
-  alert(`Đã rà soát chéo ${res.scan_results.length} tài sản!\nĐạt chuẩn đồng thuận: ${verified} mã · Tự động khớp mới: ${res.new_orders.length} lệnh.`);
+  alert(
+    `Đã rà soát chéo ${res.scan_results.length} tài sản!\n` +
+    `Đạt chuẩn đồng thuận: ${verified} mã\n` +
+    `Khớp lệnh mới (trong giờ sàn): ${res.new_orders.length} lệnh\n` +
+    `Bỏ qua do ngoài giờ giao dịch: ${res.blocked_out_of_hours_count} lượt`
+  );
 }
 
 function renderAutoLogs() {
@@ -760,6 +797,16 @@ async function bootApp() {
     renderAll();
     alert("Đã đồng bộ dữ liệu mới nhất từ GitHub Cloud!");
   });
+  document.getElementById("btn-reset-all").addEventListener("click", () => {
+    if (!confirm("Xóa toàn bộ vị thế, lệnh đã khớp và lịch sử quét trên trình duyệt để bắt đầu mới từ 0?")) return;
+    appState.latest_scan = [];
+    appState.positions = [];
+    appState.orders = [];
+    appState.last_sync = "Đã làm mới sạch (0 lệnh)";
+    autoCleanCache(true);
+    renderAll();
+    alert("Đã xóa sạch toàn bộ dữ liệu để bắt đầu mới từ đầu!");
+  });
   document.getElementById("btn-export-orders").addEventListener("click", () => downloadCsv("auto_orders.csv", appState.orders));
   document.getElementById("btn-export-positions").addEventListener("click", () => downloadCsv("auto_positions.csv", appState.positions));
 
@@ -790,19 +837,13 @@ async function bootApp() {
     document.addEventListener(ev, () => { lastActivityTs = Date.now(); }, { passive: true });
   });
   setInterval(() => {
+    renderMarketHoursBar();
     if (Date.now() - lastActivityTs > AUTO_LOCK_MS && document.getElementById("app-shell").style.display === "block") {
       lockApp();
     }
   }, 60_000);
 
   await loadCloudState(false);
-  if (!appState.latest_scan.length) {
-    const res = await runBrowserAutoScanJS(appState.positions, appState.cloudCache, 55);
-    appState.latest_scan = res.scan_results;
-    appState.positions = res.positions;
-    appState.orders = res.new_orders;
-    saveLocal();
-  }
   renderAll();
 }
 

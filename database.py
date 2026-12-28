@@ -341,3 +341,19 @@ class TradingDatabase:
             with sqlite3.connect(self.db_path) as conn:
                 conn.execute("VACUUM")
         return deleted
+
+    def reset_all_data(self) -> None:
+        """Completely wipe all trading, simulation, position, order, and scan records to start fresh."""
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                DELETE FROM simulations;
+                DELETE FROM auto_positions;
+                DELETE FROM auto_orders;
+                DELETE FROM scan_snapshots;
+                DELETE FROM sqlite_sequence WHERE name IN ('simulations', 'auto_orders', 'scan_snapshots');
+                """
+            )
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("VACUUM")
+        self.export_tables_to_csv()

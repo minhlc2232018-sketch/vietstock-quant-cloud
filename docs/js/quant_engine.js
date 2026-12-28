@@ -13,6 +13,7 @@ import {
   inferInstrument,
   pruneMemoryCache,
 } from "./market_data.js";
+import { checkMarketOpenJS, getAllMarketStatusesJS } from "./market_hours.js";
 
 function emaArray(values, span) {
   const k = 2 / (span + 1);
@@ -679,17 +680,21 @@ export async function simulate100MVndJS(symbol, capitalVnd = DEFAULT_CAPITAL_VND
   };
 }
 
-export async function runBrowserAutoScanJS(existingPositions = [], cloudCache = null, minConfidence = 55) {
+export async function runBrowserAutoScanJS(existingPositions = [], cloudCache = null, minConfidence = 55, nowDate = new Date()) {
   const universe = [...VN_SECTOR_WATCHLIST, ...GLOBAL_MULTI_ASSET_UNIVERSE];
   const macroCtx = cloudCache?.macro_intel || null;
   const openMap = new Map(existingPositions.filter((p) => p.status === "OPEN").map((p) => [p.symbol, { ...p }]));
+  const marketStatuses = getAllMarketStatusesJS(nowDate);
   const scanResults = [];
   const newOrders = [];
+  let blockedOutOfHours = 0;
 
   for (const inst of universe) {
     const { rows, source } = await fetchOhlcvWeb(inst.symbol, 200, cloudCache);
     const ind = computeIndicatorsJS(rows);
     const sig = evaluateSignalJS(inst, ind, DEFAULT_CAPITAL_VND, ind.length - 1, 0.54, macroCtx);
+    const mStat = marketStatuses[inst.asset_class] || checkMarketOpenJS(inst.asset_class, nowDate);
+    const isMarketOpen = Boolean(mStat.is_open);
 
     scanResults.push({
       symbol: inst.symbol,
@@ -717,11 +722,21 @@ export async function runBrowserAutoScanJS(existingPositions = [], cloudCache = 
       sub_scores: sig.sub_scores,
       reasons: sig.reasons,
       data_source: source,
+      market_open: isMarketOpen,
+      market_session: mStat.session_name,
+      next_open: mStat.next_open,
     });
 
     if (openMap.has(inst.symbol)) {
       const pos = openMap.get(inst.symbol);
       const unrl = calcPnlVndJS(inst.asset_class, pos.direction, pos.entry_price, sig.price, pos.qty);
+      if (!isMarketOpen) {
+        pos.current_price = sig.price;
+        pos.unrealized_pnl_vnd = Math.round(unrl);
+        openMap.set(inst.symbol, pos);
+        blockedOutOfHours++;
+        continue;
+      }
       let closeReason = "";
       if (pos.direction === "LONG") {
         if (sig.price <= pos.stop_loss) closeReason = "Tự động cắt lỗ Stop Loss";
@@ -759,6 +774,10 @@ export async function runBrowserAutoScanJS(existingPositions = [], cloudCache = 
       sig.risk_reward >= 1.8 &&
       sig.suggested_qty > 0
     ) {
+      if (!isMarketOpen) {
+        blockedOutOfHours++;
+        continue;
+      }
       const [fIn] = calcFeesTaxJS(inst.asset_class, sig.suggested_qty, sig.entry_price, false);
       const rationale = `[Đồng thuận ${sig.agreement_count}/${sig.total_pillars}] ` + sig.reasons.slice(0, 3).join(" | ");
       openMap.set(inst.symbol, {
@@ -780,6 +799,8 @@ export async function runBrowserAutoScanJS(existingPositions = [], cloudCache = 
   pruneMemoryCache();
   return {
     scanned_at: new Date().toISOString().replace("T", " ").slice(0, 19),
+    market_statuses: marketStatuses,
+    blocked_out_of_hours_count: blockedOutOfHours,
     scan_results: scanResults.sort((a, b) => b.confidence - a.confidence),
     positions: [...openMap.values()],
     new_orders: newOrders,

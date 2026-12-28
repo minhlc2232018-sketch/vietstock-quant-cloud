@@ -21,6 +21,7 @@ from .config import (
 from .data_provider import MarketDataProvider, infer_instrument
 from .database import TradingDatabase
 from .indicators import compute_indicators
+from .market_hours import get_all_market_statuses
 from .strategies import (
     MarketRegime,
     QuantitativeSignal,
@@ -348,6 +349,7 @@ def run_auto_scan_and_execute(
     db: Optional[TradingDatabase] = None,
     force_simulated: bool = False,
     macro_context: Optional[Dict[str, Any]] = None,
+    now_dt: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Scan all 42 curated assets across 5 markets and auto-execute cross-validated trades."""
     provider = provider or MarketDataProvider()
@@ -358,7 +360,9 @@ def run_auto_scan_and_execute(
 
     scan_rows: List[Dict[str, Any]] = []
     executed_orders: List[Dict[str, Any]] = []
+    blocked_out_of_hours = 0
     regime_counts: Dict[str, int] = {r.value: 0 for r in MarketRegime}
+    market_statuses = get_all_market_statuses(now_dt)
 
     for inst in universe:
         raw_df, data_source = provider.get_ohlcv(inst.symbol, bars=200, force_simulated=force_simulated)
@@ -370,6 +374,8 @@ def run_auto_scan_and_execute(
             idx=-1,
             macro_context=macro_context,
         )
+        m_stat = market_statuses[inst.asset_class.value]
+        is_market_open = bool(m_stat["is_open"])
         regime_counts[sig.regime.value] = regime_counts.get(sig.regime.value, 0) + 1
 
         snapshot = {
@@ -403,6 +409,9 @@ def run_auto_scan_and_execute(
             "roe_pct": inst.roe_pct,
             "reasons": sig.reasons,
             "data_source": data_source,
+            "market_open": is_market_open,
+            "market_session": str(m_stat["session_name"]),
+            "next_open": str(m_stat["next_open"]),
         }
         scan_rows.append(snapshot)
 
@@ -416,6 +425,14 @@ def run_auto_scan_and_execute(
                 sig.price,
                 pos["qty"],
             )
+            if not is_market_open:
+                # Strictly forbid closing orders outside official exchange trading hours
+                pos["current_price"] = sig.price
+                pos["unrealized_pnl_vnd"] = round(unrealized, 0)
+                db.upsert_position(pos)
+                blocked_out_of_hours += 1
+                continue
+
             should_close = False
             close_reason = ""
             if pos["direction"] == "LONG":
@@ -468,7 +485,7 @@ def run_auto_scan_and_execute(
                 pos["unrealized_pnl_vnd"] = round(unrealized, 0)
                 db.upsert_position(pos)
 
-        # 2. Auto-enter ONLY cross-validated signals
+        # 2. Auto-enter ONLY cross-validated signals DURING official exchange trading hours
         elif (
             len(open_positions) < max_open_positions
             and sig.consensus_status == "VERIFIED_ENTRY"
@@ -477,6 +494,9 @@ def run_auto_scan_and_execute(
             and sig.risk_reward >= 1.8
             and sig.suggested_qty > 0
         ):
+            if not is_market_open:
+                blocked_out_of_hours += 1
+                continue
             fee_in, _ = _calc_fees_and_tax(inst.asset_class, sig.suggested_qty, sig.entry_price, is_exit=False)
             rationale_str = f"[Đồng thuận {sig.agreement_count}/{sig.total_pillars}] " + " | ".join(sig.reasons[:3])
             pos = {
@@ -524,6 +544,8 @@ def run_auto_scan_and_execute(
         "total_scanned": len(scan_rows),
         "dominant_regime": dominant_regime,
         "regime_counts": regime_counts,
+        "market_statuses": market_statuses,
+        "blocked_out_of_hours_count": blocked_out_of_hours,
         "executed_orders_count": len(executed_orders),
         "executed_orders": executed_orders,
         "open_positions_count": len(open_positions),

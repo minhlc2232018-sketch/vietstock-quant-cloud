@@ -2,9 +2,10 @@ name: Cloud Auto-Trading Cron (Vietstock & Global)
 
 on:
   schedule:
-    # Chạy tự động 3 lần/ngày các ngày giao dịch (Giờ Việt Nam UTC+7: 09:30, 14:45, 21:00)
+    # Chạy tự động trong giờ giao dịch chính thức (Giờ VN UTC+7: 09:30, 14:15, 21:00)
+    # Lưu ý: 21:00 chỉ khớp lệnh Forex/Hàng hóa/Crypto; VN_STOCK & VN30F tự khóa ngoài giờ
     - cron: "30 2 * * 1-5"
-    - cron: "45 7 * * 1-5"
+    - cron: "15 7 * * 1-5"
     - cron: "0 14 * * 1-5"
   workflow_dispatch:
 
