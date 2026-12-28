@@ -624,6 +624,28 @@ function renderMacroTab() {
       `).join("")
     : '<p style="font-size:12px; color:var(--muted);">Chế độ ngoại tuyến — chưa có tin tức RSS trực tuyến. Hệ thống không tự tạo tin giả.</p>';
 
+  // Latest verified 2026 Vietnam & US Macro Cards (Growth, Inflation, Interest Rates)
+  const m26 = m.latest_macro_2026 || {};
+  const m26Grid = document.getElementById("macro-2026-grid");
+  if (m26Grid) {
+    const items = [m26.vietnam_gdp, m26.vietnam_cpi, m26.vietnam_rates, m26.us_fed].filter(Boolean);
+    const badgeColor = (st) => st === "EXPANSION" ? "b-buy" : (st === "HAWKISH" || st === "TIGHTENING_LIQUIDITY") ? "b-sell" : "b-veto";
+    m26Grid.innerHTML = items.length
+      ? items.map((x) => `
+          <a href="${x.url}" target="_blank" rel="noopener noreferrer" class="macro-tile" style="text-decoration:none; color:inherit; display:block;">
+            <div style="display:flex; justify-content:space-between; gap:6px; align-items:center;">
+              <span style="font-size:11px; color:var(--muted); font-weight:700;">${x.name}</span>
+              <span class="badge ${badgeColor(x.status)}">${x.status}</span>
+            </div>
+            <div style="font-size:21px; font-weight:800; margin:4px 0;" class="num info">${x.headline_value}</div>
+            <div style="font-size:11.5px; color:#e2e8f0; font-weight:600;">${x.headline_period}</div>
+            <div style="font-size:11px; color:var(--muted); margin-top:4px;">${x.details}</div>
+            <div style="font-size:10.5px; color:#67e8f9; margin-top:4px;">Nguồn: ${x.source} ↗</div>
+          </a>
+        `).join("")
+      : '<p style="font-size:12px; color:var(--muted);">Chờ đồng bộ số liệu vĩ mô 2026 mới nhất.</p>';
+  }
+
   // FRED interactive mini sparklines
   const fredEntries = Object.values(m.fred_data || {});
   const fredGrid = document.getElementById("fred-charts-grid");
@@ -654,18 +676,18 @@ function renderMacroTab() {
             </div>
           `;
         }).join("")
-      : '<p style="font-size:12px; color:var(--muted);">Chờ đồng bộ số liệu FRED trực tuyến từ GitHub Actions.</p>';
+      : `<p style="font-size:12px; color:var(--muted);">Trạng thái FRED: ${m.fred_status || "chờ đồng bộ"}. <a href="https://fred.stlouisfed.org/" target="_blank" rel="noopener noreferrer" style="color:#67e8f9;">Mở fred.stlouisfed.org ↗</a></p>`;
   }
 
-  // World Bank Vietnam & Global benchmarks
-  const wbEntries = Object.values(m.worldbank_data || {});
+  // World Bank finalized historical baseline (explicitly labeled as 2025 baseline)
+  const wbEntries = Object.values(m.worldbank_baseline_2025 || m.worldbank_data || {});
   const wbGrid = document.getElementById("worldbank-grid");
   if (wbGrid) {
     wbGrid.innerHTML = wbEntries.map((w) => `
-      <div class="macro-tile">
-        <div style="font-size:11px; color:var(--muted);">World Bank · Năm ${w.year}</div>
+      <div class="macro-tile" style="opacity:0.86;">
+        <div style="font-size:10.5px; color:var(--amber);">Nền lịch sử World Bank · Năm ${w.year}</div>
         <div style="font-size:12px; font-weight:600; margin:2px 0;">${w.name}</div>
-        <div style="font-size:18px; font-weight:800;" class="num info">${w.value}${w.unit}</div>
+        <div style="font-size:17px; font-weight:800;" class="num">${w.value}${w.unit}</div>
       </div>
     `).join("");
   }
