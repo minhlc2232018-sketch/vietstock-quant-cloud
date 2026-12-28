@@ -1,1 +1,2 @@
-﻿empty
+﻿id,created_at,symbol,asset_class,side,order_type,qty,price,notional_vnd,fee_vnd,tax_vnd,pnl_vnd,confidence,rationale,data_source
+1,2026-12-28 03:18:13,QNS,VN_STOCK,BUY,AUTO_ENTRY,1200.0,49900.0,59880000.0,89820.0,0.0,-89820.0,76.2,[Đồng thuận 4/5] EMA20 > EMA50 xác nhận xu hướng tăng | SuperTrend xác nhận cấu trúc tăng | ADX=27.3 (+DI > -DI) xu hướng tăng mạnh,vietstock_live
