@@ -1,2 +1,2 @@
 ﻿symbol,asset_class,direction,entry_date,entry_price,qty,margin_used_vnd,stop_loss,take_profit_1,take_profit_2,current_price,unrealized_pnl_vnd,status,confidence,rationale,updated_at
-QNS,VN_STOCK,LONG,2026-12-28,49900.0,1200.0,59880000.0,48550.0,52600.0,54200.0,49900.0,0.0,OPEN,76.2,[Đồng thuận 4/5] EMA20 > EMA50 xác nhận xu hướng tăng | SuperTrend xác nhận cấu trúc tăng | ADX=27.3 (+DI > -DI) xu hướng tăng mạnh,2026-12-31 08:16:53
+QNS,VN_STOCK,LONG,2026-12-28,49900.0,1200.0,59880000.0,48550.0,52600.0,54200.0,49900.0,0.0,OPEN,76.2,[Đồng thuận 4/5] EMA20 > EMA50 xác nhận xu hướng tăng | SuperTrend xác nhận cấu trúc tăng | ADX=27.3 (+DI > -DI) xu hướng tăng mạnh,2026-12-31 14:43:48
